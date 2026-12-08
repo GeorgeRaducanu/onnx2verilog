@@ -1,0 +1,10 @@
+op      = "Add"
+sig     = "i16,i16->i16"
+module  = "o2v_ew_binary"
+deps    = ["lib/o2v_ew_binary.v"]
+inputs  = 2
+params  = []
+class   = "E"
+opset   = [7, 20]
+special = false
+status  = "ready"

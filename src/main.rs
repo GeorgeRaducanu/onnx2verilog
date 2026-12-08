@@ -164,6 +164,13 @@ fn inspect(model: &std::path::Path, templates: &std::path::Path) -> Result<()> {
             println!("  ! {e}");
         }
         let sig = reg.node_sig_string(&graph, node);
+        if onnx2verilog::shape_ops::is_shape_op(&node.op_type) {
+            println!(
+                "  {} [{}]  {}  -> ALIAS (fără hardware)",
+                node.name, node.op_type, sig
+            );
+            continue;
+        }
         match reg.find(&graph, node) {
             Some(t) => {
                 let st = match t.status {

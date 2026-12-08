@@ -1,11 +1,10 @@
 op      = "Relu"
 sig     = "i32->i32"
-module  = "o2v_relu_i32"
-deps    = []
+module  = "o2v_ew_unary"
+deps    = ["lib/o2v_ew_unary.v"]
 inputs  = 1
-params  = ["NUMEL", "AW_IN0", "AW_OUT"]
+params  = []
 class   = "E"
-acc     = "i32"
 opset   = [6, 20]
 special = false
 status  = "ready"

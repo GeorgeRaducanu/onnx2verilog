@@ -1,0 +1,10 @@
+op      = "Mul"
+sig     = "i8,i8->i8"
+module  = "o2v_ew_binary"
+deps    = ["lib/o2v_ew_binary.v"]
+inputs  = 2
+params  = []
+class   = "E"
+opset   = [7, 20]
+special = false
+status  = "ready"

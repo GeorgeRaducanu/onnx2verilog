@@ -1,0 +1,10 @@
+op      = "Cast"
+sig     = "u32->u32"
+module  = "o2v_cast_int"
+deps    = ["lib/o2v_cast_int.v"]
+inputs  = 1
+params  = []
+class   = "E"
+opset   = [6, 20]
+special = false
+status  = "ready"

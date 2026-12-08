@@ -9,56 +9,11 @@ use crate::error::{Error, Result};
 use crate::hexio;
 use crate::ir::{Graph, Node, TensorKind};
 use crate::memplan::MemPlan;
+use crate::params::addr_width;
 use crate::refs;
 use crate::registry::Registry;
 use crate::shapes;
 use crate::vectors::Vectors;
-
-/// Numărul minim de biți pentru a reprezenta adrese 0..depth-1 (≥1).
-fn addr_width(depth: usize) -> u32 {
-    let d = depth.max(1);
-    if d <= 1 {
-        1
-    } else {
-        // ceil(log2(d))
-        (usize::BITS - (d - 1).leading_zeros()).max(1)
-    }
-}
-
-/// Aliniază un shape la rank 4 (D0 cel mai lent), umplând cu 1 în față.
-fn pad4(shape: &[usize]) -> [usize; 4] {
-    let mut out = [1usize; 4];
-    let off = 4 - shape.len();
-    for (i, &d) in shape.iter().enumerate() {
-        out[off + i] = d.max(1);
-    }
-    out
-}
-
-/// Strides row-major pentru un shape de intrare, raportate la shape-ul de ieșire,
-/// cu 0 pe axele de broadcast (dim intrare 1 dar dim ieșire >1).
-fn broadcast_strides4(out_shape: &[usize], in_shape: &[usize]) -> [usize; 4] {
-    let out4 = pad4(out_shape);
-    // strides row-major naturale pentru in_shape, aliniate la dreapta pe 4 axe
-    let in4 = pad4(in_shape);
-    // strides pe in4
-    let mut in_strides = [0usize; 4];
-    let mut acc = 1usize;
-    for ax in (0..4).rev() {
-        in_strides[ax] = acc;
-        acc *= in4[ax];
-    }
-    // axă de broadcast: dim intrare 1 și dim ieșire >1 => stride 0
-    let mut out = [0usize; 4];
-    for ax in 0..4 {
-        out[ax] = if in4[ax] == 1 && out4[ax] != 1 {
-            0
-        } else {
-            in_strides[ax]
-        };
-    }
-    out
-}
 
 /// Numele memoriei unui tensor.
 fn mem_name(tensor: &str) -> String {
@@ -122,25 +77,28 @@ pub fn compile(
 
     let mut files = Vec::new();
 
-    // 1. Copiază template-urile op.v folosite (deduplicat după modul).
+    // 1. Copiază fișierele Verilog folosite (deduplicat după modul).
+    //    Un template poate avea op.v propriu SAU folosi un schelet din deps.
     let mut copied_modules: HashMap<String, ()> = HashMap::new();
     for &i in &plan.compute_order {
         let node = &graph.nodes[i];
         let t = registry.find(graph, node).expect("verificat mai sus");
-        if copied_modules.contains_key(&t.module) {
-            continue;
-        }
-        let src = t.verilog_path();
-        let content = std::fs::read_to_string(&src)
-            .map_err(|e| Error::Graph(format!("citire template {src:?}: {e}")))?;
-        let dst_name = format!("{}.v", t.module);
-        std::fs::write(out_dir.join(&dst_name), content)?;
-        files.push(dst_name);
-        copied_modules.insert(t.module.clone(), ());
 
-        // Dependențe (lib/*.v) — deduplicat.
+        // op.v propriu (dacă există) — copiat ca {module}.v o singură dată.
+        let src = t.verilog_path();
+        if src.is_file() && !copied_modules.contains_key(&t.module) {
+            let content = std::fs::read_to_string(&src)
+                .map_err(|e| Error::Graph(format!("citire template {src:?}: {e}")))?;
+            let dst_name = format!("{}.v", t.module);
+            std::fs::write(out_dir.join(&dst_name), content)?;
+            files.push(dst_name);
+            copied_modules.insert(t.module.clone(), ());
+        }
+
+        // Dependențe (schelete/nuclee din lib/) — relativ la rădăcina templates/.
+        let root = t.templates_root();
         for dep in &t.deps {
-            let dep_src = t.dir.join(dep);
+            let dep_src = root.join(dep);
             let base = Path::new(dep)
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -404,46 +362,8 @@ fn emit_op_instance(
     let out_t = &graph.tensors[out_name];
     let ins: Vec<&String> = node.inputs.iter().filter(|x| !x.is_empty()).collect();
 
-    // Parametri per operator.
-    let mut params: Vec<(String, i64)> = Vec::new();
-    let numel = out_t.numel() as i64;
-    params.push(("NUMEL".into(), numel));
-
-    match node.op_type.as_str() {
-        "Add" | "Sub" | "Mul" | "Max" | "Min" => {
-            let a = &graph.tensors[ins[0].as_str()];
-            let b = &graph.tensors[ins[1].as_str()];
-            let d = pad4(&out_t.shape);
-            let sa = broadcast_strides4(&out_t.shape, &a.shape);
-            let sb = broadcast_strides4(&out_t.shape, &b.shape);
-            params.push(("D0".into(), d[0] as i64));
-            params.push(("D1".into(), d[1] as i64));
-            params.push(("D2".into(), d[2] as i64));
-            params.push(("D3".into(), d[3] as i64));
-            params.push(("A0".into(), sa[0] as i64));
-            params.push(("A1".into(), sa[1] as i64));
-            params.push(("A2".into(), sa[2] as i64));
-            params.push(("A3".into(), sa[3] as i64));
-            params.push(("B0".into(), sb[0] as i64));
-            params.push(("B1".into(), sb[1] as i64));
-            params.push(("B2".into(), sb[2] as i64));
-            params.push(("B3".into(), sb[3] as i64));
-            params.push(("AW_IN0".into(), addr_width(a.numel()) as i64));
-            params.push(("AW_IN1".into(), addr_width(b.numel()) as i64));
-            params.push(("AW_OUT".into(), addr_width(out_t.numel()) as i64));
-        }
-        "Relu" | "Neg" | "Abs" => {
-            let a = &graph.tensors[ins[0].as_str()];
-            params.push(("AW_IN0".into(), addr_width(a.numel()) as i64));
-            params.push(("AW_OUT".into(), addr_width(out_t.numel()) as i64));
-        }
-        other => {
-            return Err(Error::Unsupported(format!(
-                "furnizor de parametri pentru {other} (nod {:?})",
-                node.name
-            )))
-        }
-    }
+    // Parametrii vin din furnizorii modulari (src/params.rs).
+    let params = crate::params::provide(graph, node, out_t.dtype)?;
 
     s.push_str(&format!("    {} #(\n", t.module));
     for (i, (pname, pval)) in params.iter().enumerate() {

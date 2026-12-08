@@ -35,6 +35,8 @@ pub fn eval_node(
     match op {
         "Add" | "Sub" | "Mul" | "Max" | "Min" => int::binary(op, out_dtype, out_shape, inputs),
         "Relu" | "Neg" | "Abs" => int::unary(op, out_dtype, out_shape, inputs),
+        "Cast" => int::cast(out_dtype, out_shape, inputs),
+        "MatMul" => int::matmul(out_dtype, out_shape, inputs),
         other => Err(Error::Unsupported(format!("ref pentru op {other:?}"))),
     }
 }

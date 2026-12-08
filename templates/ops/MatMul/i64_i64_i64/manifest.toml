@@ -1,0 +1,10 @@
+op      = "MatMul"
+sig     = "i64,i64->i64"
+module  = "o2v_matmul_seq"
+deps    = ["lib/o2v_matmul_seq.v"]
+inputs  = 2
+params  = []
+class   = "R"
+opset   = [9, 20]
+special = false
+status  = "ready"

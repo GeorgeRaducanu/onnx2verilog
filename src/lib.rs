@@ -11,6 +11,7 @@ pub mod ir;
 pub mod memplan;
 pub mod onnx_loader;
 pub mod onnx_pb;
+pub mod params;
 pub mod refs;
 pub mod registry;
 pub mod shape_ops;

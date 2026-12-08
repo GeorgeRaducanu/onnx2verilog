@@ -87,6 +87,55 @@ pub fn check_node(graph: &Graph, node: &Node) -> Result<()> {
             }
             Ok(())
         }
+        "Cast" => {
+            // Cast păstrează shape-ul (doar dtype-ul diferă).
+            if let (Some(a), Some(out)) = (shape_of(&node.inputs[0]), shape_of(&node.outputs[0])) {
+                if a != out {
+                    return Err(Error::Shape {
+                        op: node.op_type.clone(),
+                        node: node.name.clone(),
+                        msg: format!("Cast: ieșire {out:?} ≠ intrare {a:?}"),
+                    });
+                }
+            }
+            Ok(())
+        }
+        "MatMul" => {
+            if node.inputs.len() != 2 {
+                return Err(Error::Shape {
+                    op: node.op_type.clone(),
+                    node: node.name.clone(),
+                    msg: format!("aștept 2 intrări, am {}", node.inputs.len()),
+                });
+            }
+            if let (Some(a), Some(b)) = (shape_of(&node.inputs[0]), shape_of(&node.inputs[1])) {
+                if a.len() != 2 || b.len() != 2 {
+                    return Err(Error::Shape {
+                        op: node.op_type.clone(),
+                        node: node.name.clone(),
+                        msg: format!("rank 2 cerut în v0.1, am {a:?} x {b:?}"),
+                    });
+                }
+                if a[1] != b[0] {
+                    return Err(Error::Shape {
+                        op: node.op_type.clone(),
+                        node: node.name.clone(),
+                        msg: format!("K incompatibil: {a:?} x {b:?}"),
+                    });
+                }
+                if let Some(out) = shape_of(&node.outputs[0]) {
+                    let want = [a[0], b[1]];
+                    if out != want {
+                        return Err(Error::Shape {
+                            op: node.op_type.clone(),
+                            node: node.name.clone(),
+                            msg: format!("ieșire {out:?} ≠ {want:?}"),
+                        });
+                    }
+                }
+            }
+            Ok(())
+        }
         // Operatori fără regulă încă: nu validăm shape-ul aici.
         _ => Ok(()),
     }

@@ -86,8 +86,92 @@ def _make_identity(dtype_name):
     return lambda: _identity_chain(f"m1_identity_{dtype_name}", enum, [1, 8])
 
 
+def m1_mlp_i32():
+    """MLP 2 straturi pe i32: MatMul + Add(bias) + Relu, x2."""
+    rng = np.random.default_rng(1)
+    # dimensiuni mici
+    din, dh, dout = 4, 6, 3
+    w1 = rng.integers(-3, 4, size=(din, dh), dtype=np.int64).astype(np.int32)
+    b1 = rng.integers(-2, 3, size=(1, dh), dtype=np.int64).astype(np.int32)
+    w2 = rng.integers(-3, 4, size=(dh, dout), dtype=np.int64).astype(np.int32)
+    b2 = rng.integers(-2, 3, size=(1, dout), dtype=np.int64).astype(np.int32)
+    inits = [
+        helper.make_tensor("W1", TensorProto.INT32, [din, dh], w1.flatten().tolist()),
+        helper.make_tensor("B1", TensorProto.INT32, [1, dh], b1.flatten().tolist()),
+        helper.make_tensor("W2", TensorProto.INT32, [dh, dout], w2.flatten().tolist()),
+        helper.make_tensor("B2", TensorProto.INT32, [1, dout], b2.flatten().tolist()),
+    ]
+    x = helper.make_tensor_value_info("X", TensorProto.INT32, [1, din])
+    y = helper.make_tensor_value_info("Y", TensorProto.INT32, [1, dout])
+    nodes = [
+        helper.make_node("MatMul", ["X", "W1"], ["m1"], name="mm1"),
+        helper.make_node("Add", ["m1", "B1"], ["a1"], name="add1"),
+        helper.make_node("Relu", ["a1"], ["h1"], name="relu1"),
+        helper.make_node("MatMul", ["h1", "W2"], ["m2"], name="mm2"),
+        helper.make_node("Add", ["m2", "B2"], ["a2"], name="add2"),
+        helper.make_node("Relu", ["a2"], ["Y"], name="relu2"),
+    ]
+    graph = helper.make_graph(nodes, "m1_mlp_i32", [x], [y], initializer=inits)
+    return _finish(graph, "m1_mlp_i32")
+
+
+def m1_two_inputs():
+    """Două intrări, două ieșiri: exersează I/O multiplu și mai mulți operatori."""
+    a = helper.make_tensor_value_info("A", TensorProto.INT32, [1, 6])
+    b = helper.make_tensor_value_info("B", TensorProto.INT32, [1, 6])
+    s = helper.make_tensor_value_info("S", TensorProto.INT32, [1, 6])
+    d = helper.make_tensor_value_info("D", TensorProto.INT32, [1, 6])
+    nodes = [
+        helper.make_node("Add", ["A", "B"], ["S"], name="add0"),
+        helper.make_node("Sub", ["A", "B"], ["t0"], name="sub0"),
+        helper.make_node("Abs", ["t0"], ["D"], name="abs0"),
+    ]
+    graph = helper.make_graph(nodes, "m1_two_inputs", [a, b], [s, d])
+    return _finish(graph, "m1_two_inputs")
+
+
+def m1_reshape_chain():
+    """Reshape/Flatten ca alias + un operator de calcul."""
+    shape1 = helper.make_tensor("shape1", TensorProto.INT64, [2], [2, 6])
+    x = helper.make_tensor_value_info("X", TensorProto.INT32, [1, 12])
+    y = helper.make_tensor_value_info("Y", TensorProto.INT32, [2, 6])
+    c = helper.make_tensor("C", TensorProto.INT32, [2, 6], list(range(12)))
+    nodes = [
+        helper.make_node("Reshape", ["X", "shape1"], ["r0"], name="reshape0"),
+        helper.make_node("Add", ["r0", "C"], ["Y"], name="add0"),
+    ]
+    graph = helper.make_graph(
+        nodes, "m1_reshape_chain", [x], [y], initializer=[shape1, c]
+    )
+    return _finish(graph, "m1_reshape_chain")
+
+
+def m1_int_ops():
+    """Exersează Sub, Mul, Max, Min, Neg, Abs, Cast pe întregi."""
+    a = helper.make_tensor_value_info("A", TensorProto.INT32, [1, 5])
+    b = helper.make_tensor_value_info("B", TensorProto.INT32, [1, 5])
+    out_mul = helper.make_tensor_value_info("MUL", TensorProto.INT32, [1, 5])
+    out_mx = helper.make_tensor_value_info("MX", TensorProto.INT32, [1, 5])
+    out_cast = helper.make_tensor_value_info("CST", TensorProto.INT8, [1, 5])
+    nodes = [
+        helper.make_node("Mul", ["A", "B"], ["MUL"], name="mul0"),
+        helper.make_node("Max", ["A", "B"], ["mx0"], name="max0"),
+        helper.make_node("Min", ["A", "B"], ["mn0"], name="min0"),
+        helper.make_node("Sub", ["mx0", "mn0"], ["MX"], name="sub0"),
+        helper.make_node("Cast", ["A"], ["CST"], name="cast0", to=TensorProto.INT8),
+    ]
+    graph = helper.make_graph(
+        nodes, "m1_int_ops", [a, b], [out_mul, out_mx, out_cast]
+    )
+    return _finish(graph, "m1_int_ops")
+
+
 MODELS = {
     "m0_add_relu": m0_add_relu,
+    "m1_mlp_i32": m1_mlp_i32,
+    "m1_two_inputs": m1_two_inputs,
+    "m1_reshape_chain": m1_reshape_chain,
+    "m1_int_ops": m1_int_ops,
 }
 for _dt in ["f32", "f64", "f16", "bf16", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bool"]:
     MODELS[f"m1_identity_{_dt}"] = _make_identity(_dt)

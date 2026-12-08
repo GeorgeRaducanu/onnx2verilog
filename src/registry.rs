@@ -65,6 +65,16 @@ impl Template {
     pub fn verilog_path(&self) -> PathBuf {
         self.dir.join("op.v")
     }
+
+    /// Rădăcina `templates/` (dir = templates/ops/<Op>/<sig>, deci 3 nivele sus).
+    pub fn templates_root(&self) -> PathBuf {
+        self.dir
+            .parent()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.parent())
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| self.dir.clone())
+    }
 }
 
 /// Registrul complet.

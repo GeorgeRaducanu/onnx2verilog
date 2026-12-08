@@ -147,6 +147,107 @@ pub fn unary(
     })
 }
 
+/// `Cast` între întregi (plan §5): păstrează biții de jos. read_elem
+/// sign-extinde după dtype-ul sursei, write_elem taie la lățimea ieșirii.
+pub fn cast(out_dtype: DType, out_shape: &[usize], inputs: &[RefInput]) -> Result<RefOutput> {
+    if inputs.len() != 1 {
+        return Err(Error::Unsupported(format!(
+            "Cast: aștept 1 intrare, am {}",
+            inputs.len()
+        )));
+    }
+    let a = &inputs[0];
+    if !a.dtype.is_int() || !out_dtype.is_int() {
+        return Err(Error::Unsupported(format!(
+            "ref int::cast cere întregi, am {} -> {}",
+            a.dtype.name(),
+            out_dtype.name()
+        )));
+    }
+    let numel: usize = out_shape.iter().product::<usize>().max(1);
+    let mut out = Vec::with_capacity(numel * out_dtype.bytes());
+    for k in 0..numel {
+        let v = read_elem(a.raw, a.dtype, k);
+        write_elem(&mut out, out_dtype, v);
+    }
+    Ok(RefOutput {
+        dtype: out_dtype,
+        shape: out_shape.to_vec(),
+        raw: out,
+    })
+}
+
+/// `MatMul` 2D pe întregi (plan §5): C[i,j] = sum_k A[i,k]*B[k,j], acumulare
+/// secvențială în ordinea crescătoare a lui k, wrap la lățimea ieșirii.
+pub fn matmul(out_dtype: DType, out_shape: &[usize], inputs: &[RefInput]) -> Result<RefOutput> {
+    if inputs.len() != 2 {
+        return Err(Error::Unsupported(format!(
+            "MatMul: aștept 2 intrări, am {}",
+            inputs.len()
+        )));
+    }
+    let a = &inputs[0];
+    let b = &inputs[1];
+    if a.shape.len() != 2 || b.shape.len() != 2 {
+        return Err(Error::Unsupported(format!(
+            "ref int::matmul cere rank 2, am {:?} x {:?}",
+            a.shape, b.shape
+        )));
+    }
+    let (m, ka) = (a.shape[0], a.shape[1]);
+    let (kb, n) = (b.shape[0], b.shape[1]);
+    if ka != kb {
+        return Err(Error::Shape {
+            op: "MatMul".into(),
+            node: "<ref>".into(),
+            msg: format!("K incompatibil: {:?} x {:?}", a.shape, b.shape),
+        });
+    }
+    if out_shape != [m, n] {
+        return Err(Error::Shape {
+            op: "MatMul".into(),
+            node: "<ref>".into(),
+            msg: format!("ieșire {out_shape:?} ≠ [{m},{n}]"),
+        });
+    }
+    let mut out = Vec::with_capacity(m * n * out_dtype.bytes());
+    for i in 0..m {
+        for j in 0..n {
+            let mut acc: i128 = 0;
+            for kk in 0..ka {
+                let va = read_elem(a.raw, a.dtype, i * ka + kk);
+                let vb = read_elem(b.raw, b.dtype, kk * n + j);
+                // produs și acumulare cu wrap la lățimea ieșirii
+                acc = wrap(acc.wrapping_add(va.wrapping_mul(vb)), out_dtype);
+            }
+            write_elem(&mut out, out_dtype, acc);
+        }
+    }
+    Ok(RefOutput {
+        dtype: out_dtype,
+        shape: out_shape.to_vec(),
+        raw: out,
+    })
+}
+
+/// Reduce o valoare la lățimea dtype-ului (interpretare cu/fără semn).
+fn wrap(value: i128, dtype: DType) -> i128 {
+    let bits = dtype.bits();
+    let mask: u128 = if bits == 64 {
+        u64::MAX as u128
+    } else {
+        (1u128 << bits) - 1
+    };
+    let u = (value as u128) & mask;
+    if dtype.is_signed_int() {
+        // reinterpretează ca signed pe `bits`
+        let shift = 128 - bits;
+        ((u << shift) as i128) >> shift
+    } else {
+        u as i128
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

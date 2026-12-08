@@ -1,0 +1,10 @@
+op      = "Relu"
+sig     = "u8->u8"
+module  = "o2v_ew_unary"
+deps    = ["lib/o2v_ew_unary.v"]
+inputs  = 1
+params  = []
+class   = "E"
+opset   = [6, 20]
+special = false
+status  = "ready"
