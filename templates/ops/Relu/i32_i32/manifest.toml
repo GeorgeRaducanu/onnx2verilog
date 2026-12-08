@@ -1,0 +1,11 @@
+op      = "Relu"
+sig     = "i32->i32"
+module  = "o2v_relu_i32"
+deps    = []
+inputs  = 1
+params  = ["NUMEL", "AW_IN0", "AW_OUT"]
+class   = "E"
+acc     = "i32"
+opset   = [6, 20]
+special = false
+status  = "ready"

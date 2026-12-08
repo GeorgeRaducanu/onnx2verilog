@@ -3,11 +3,15 @@
 //! Vezi `docs/SPEC.md` pentru deciziile blocate.
 
 pub mod dtype;
+pub mod emit_verilog;
 pub mod error;
+pub mod hexio;
 pub mod ir;
 pub mod onnx_loader;
 pub mod onnx_pb;
+pub mod refs;
 pub mod registry;
 pub mod shapes;
+pub mod vectors;
 
 pub use error::{Error, Result};

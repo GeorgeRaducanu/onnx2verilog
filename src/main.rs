@@ -7,7 +7,8 @@ use clap::{Parser, Subcommand};
 
 use onnx2verilog::ir::TensorKind;
 use onnx2verilog::registry::{Registry, Status};
-use onnx2verilog::{onnx_loader, shapes};
+use onnx2verilog::vectors::Vectors;
+use onnx2verilog::{emit_verilog, onnx_loader, shapes};
 
 #[derive(Parser)]
 #[command(
@@ -35,6 +36,18 @@ enum Cmd {
         #[command(subcommand)]
         sub: TemplatesCmd,
     },
+    /// Compilează un model în Verilog (+ vectori și testbench).
+    Compile {
+        /// Calea către modelul .onnx.
+        model: PathBuf,
+        #[arg(long, default_value = "out")]
+        out_dir: PathBuf,
+        #[arg(long, default_value = "templates")]
+        templates: PathBuf,
+        /// Fișier vectors.json (pentru vec_*.hex și testbench).
+        #[arg(long)]
+        vectors: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -53,7 +66,36 @@ fn main() -> Result<()> {
         Cmd::Templates { sub } => match sub {
             TemplatesCmd::List { templates } => templates_list(&templates),
         },
+        Cmd::Compile {
+            model,
+            out_dir,
+            templates,
+            vectors,
+        } => compile(&model, &out_dir, &templates, vectors.as_deref()),
     }
+}
+
+fn compile(
+    model: &std::path::Path,
+    out_dir: &std::path::Path,
+    templates: &std::path::Path,
+    vectors: Option<&std::path::Path>,
+) -> Result<()> {
+    let graph =
+        onnx_loader::load_path(model).with_context(|| format!("încărcare model {model:?}"))?;
+    let reg = Registry::load(templates)
+        .with_context(|| format!("încărcare template-uri din {templates:?}"))?;
+    let vecs = match vectors {
+        Some(p) => Some(Vectors::load(p).with_context(|| format!("vectori {p:?}"))?),
+        None => None,
+    };
+    let report = emit_verilog::compile(&graph, &reg, out_dir, vecs.as_ref())?;
+    println!("compile: {} fișiere în {out_dir:?}", report.files.len());
+    for f in &report.files {
+        println!("  {f}");
+    }
+    println!("notă: {}", report.cycles_note);
+    Ok(())
 }
 
 fn inspect(model: &std::path::Path, templates: &std::path::Path) -> Result<()> {

@@ -1,0 +1,140 @@
+//! Modele de referință (`ref`) bit-exacte: specificația executabilă a fiecărui
+//! template (plan §5, §7). RTL-ul trebuie să fie bit-exact cu `ref`.
+//!
+//! Fiecare `ref` operează pe biții bruți (little-endian) ai tensorilor și produce
+//! biții bruți ai ieșirii, cu semantica exactă din §5.
+
+pub mod int;
+
+use crate::dtype::DType;
+use crate::error::{Error, Result};
+use crate::ir::Graph;
+use crate::shapes;
+
+/// Intrările unui `ref`: pentru fiecare tensor de intrare, (dtype, shape, octeți).
+pub struct RefInput<'a> {
+    pub dtype: DType,
+    pub shape: &'a [usize],
+    pub raw: &'a [u8],
+}
+
+/// Rezultatul unui `ref`: octeții bruți ai ieșirii.
+pub struct RefOutput {
+    pub dtype: DType,
+    pub shape: Vec<usize>,
+    pub raw: Vec<u8>,
+}
+
+/// Evaluează un nod cu `ref`-ul potrivit (op + dtype). Întoarce octeții ieșirii.
+pub fn eval_node(
+    op: &str,
+    out_dtype: DType,
+    out_shape: &[usize],
+    inputs: &[RefInput],
+) -> Result<RefOutput> {
+    match op {
+        "Add" | "Sub" | "Mul" | "Max" | "Min" => int::binary(op, out_dtype, out_shape, inputs),
+        "Relu" | "Neg" | "Abs" => int::unary(op, out_dtype, out_shape, inputs),
+        other => Err(Error::Unsupported(format!("ref pentru op {other:?}"))),
+    }
+}
+
+/// Rulează întregul graf cu `ref`-uri, pornind de la intrările date (biți bruți
+/// per nume de tensor). Întoarce octeții fiecărei ieșiri de graf.
+///
+/// Folosit de `compile` pentru a produce `vec_ref.hex`.
+pub fn run_graph(
+    graph: &Graph,
+    feeds: &std::collections::HashMap<String, Vec<u8>>,
+) -> Result<std::collections::HashMap<String, Vec<u8>>> {
+    use std::collections::HashMap;
+    let mut values: HashMap<String, Vec<u8>> = HashMap::new();
+
+    // Intrări de graf.
+    for (name, raw) in feeds {
+        values.insert(name.clone(), raw.clone());
+    }
+    // Inițializeri.
+    for (name, init) in &graph.initializers {
+        values.insert(name.clone(), init.raw.clone());
+    }
+
+    let order = graph.topo_order()?;
+    for &i in &order {
+        let node = &graph.nodes[i];
+        let out_name = node
+            .outputs
+            .first()
+            .ok_or_else(|| Error::Graph(format!("nodul {:?} nu are ieșire", node.name)))?;
+        let out_t = graph
+            .tensors
+            .get(out_name)
+            .ok_or_else(|| Error::Graph(format!("tensor de ieșire necunoscut {out_name:?}")))?;
+
+        // Operatori de formă: alias (în M0 nu apar, dar lăsăm cârligul explicit).
+        let mut ins = Vec::new();
+        for in_name in node.inputs.iter().filter(|s| !s.is_empty()) {
+            let t = graph
+                .tensors
+                .get(in_name)
+                .ok_or_else(|| Error::Graph(format!("tensor de intrare necunoscut {in_name:?}")))?;
+            let raw = values.get(in_name).ok_or_else(|| {
+                Error::Graph(format!(
+                    "valoare lipsă pentru {in_name:?} (ordine topologică?)"
+                ))
+            })?;
+            ins.push(RefInput {
+                dtype: t.dtype,
+                shape: &t.shape,
+                raw,
+            });
+        }
+
+        let out = eval_node(&node.op_type, out_t.dtype, &out_t.shape, &ins)?;
+        values.insert(out_name.clone(), out.raw);
+    }
+
+    let mut result = HashMap::new();
+    for name in &graph.outputs {
+        let raw = values
+            .get(name)
+            .ok_or_else(|| Error::Graph(format!("ieșirea {name:?} nu a fost calculată")))?;
+        result.insert(name.clone(), raw.clone());
+    }
+    Ok(result)
+}
+
+/// Helper: broadcast index pentru elementul plat `k` în shape-ul de ieșire,
+/// întorcând indexul plat în shape-ul de intrare `in_shape`.
+pub(crate) fn broadcast_src_index(out_shape: &[usize], in_shape: &[usize], k: usize) -> usize {
+    // Dacă shape-urile coincid, index identic (cazul comun, rapid).
+    if out_shape == in_shape {
+        return k;
+    }
+    // Descompune k în coordonate pe out_shape (row-major).
+    let rank = out_shape.len();
+    let mut coords = vec![0usize; rank];
+    let mut rem = k;
+    for ax in (0..rank).rev() {
+        let dim = out_shape[ax].max(1);
+        coords[ax] = rem % dim;
+        rem /= dim;
+    }
+    // Aliniere la dreapta a in_shape; dimensiunile de 1 se fixează la 0.
+    let offset = rank - in_shape.len();
+    let mut idx = 0usize;
+    for (j, &d) in in_shape.iter().enumerate() {
+        let c = if d == 1 { 0 } else { coords[offset + j] };
+        idx = idx * d + c;
+    }
+    idx
+}
+
+/// Verifică faptul că `ref` și regula de shape sunt consistente (apelat în teste).
+#[allow(dead_code)]
+pub(crate) fn assert_shape_rule(graph: &Graph) -> Result<()> {
+    for n in &graph.nodes {
+        shapes::check_node(graph, n)?;
+    }
+    Ok(())
+}
