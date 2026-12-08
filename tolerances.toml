@@ -1,0 +1,24 @@
+# Toleranțe inițiale (plan §5). Se modifică doar cu justificare în comentariu.
+# Verificare pe graf complet: toleranța ieșirii = cea mai largă clasă prezentă pe drum.
+
+[f64]
+rtol = 1e-12
+atol = 1e-14
+
+[f32]
+rtol = 1e-5
+atol = 1e-6
+
+[f16]
+rtol = 2e-3
+atol = 1e-4
+
+[bf16]
+rtol = 2e-2
+atol = 1e-3
+
+# Întregi: 0 pentru clasa E; clasa R/T permit ±1 LSB până la măsurare.
+[int]
+rtol = 0
+atol = 0
+lsb = 1

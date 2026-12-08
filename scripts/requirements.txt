@@ -1,0 +1,5 @@
+# Pinuite la versiunile verificate pe mediul de dezvoltare.
+numpy==2.5.5
+onnx==1.23.2
+onnxruntime==1.32.0
+ml_dtypes==0.7.0

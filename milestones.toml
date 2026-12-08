@@ -1,0 +1,26 @@
+# Pentru fiecare milestone: modelele și operatorii din poartă.
+# gate.sh mN rulează mN și toate milestone-urile anterioare.
+
+[m0]
+models = ["m0_add_relu"]
+ops    = ["Add", "Relu"]
+dtypes = ["i32"]
+cases_min = 50
+
+[m1]
+models = ["m1_mlp_i32", "m1_two_inputs", "m1_reshape_chain"]
+ops    = ["Add", "Sub", "Mul", "Relu", "Neg", "Abs", "Max", "Min", "MatMul", "Cast"]
+dtypes = ["i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bool", "f32", "f64", "bf16", "f16"]
+
+[m2]
+models = ["m2_add_mul_f32", "m2_mlp_f32", "m2_gemm_variants"]
+ops    = ["Add", "Sub", "Mul", "Relu", "Neg", "Abs", "Max", "Min", "MatMul", "Gemm", "Cast"]
+dtypes = ["f32"]
+
+[m3]
+models = ["m3_mlp_f64", "m3_mlp_bf16", "m3_mixed"]
+dtypes = ["f64", "bf16", "f16"]
+
+[m4]
+models = ["m4_matmulinteger", "m4_qlinear_mlp", "m4_qdq_chain"]
+ops    = ["MatMulInteger", "QuantizeLinear", "DequantizeLinear", "QLinearMatMul"]
