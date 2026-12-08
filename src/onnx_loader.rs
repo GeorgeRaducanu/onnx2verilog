@@ -103,6 +103,48 @@ fn load_model(model: ModelProto) -> Result<Graph> {
                 n.domain, n.name
             )));
         }
+
+        // Constant: devine un inițializer (ROM), nu un nod de calcul.
+        if n.op_type == "Constant" {
+            let out = n
+                .output
+                .first()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| Error::Graph(format!("Constant {:?} fără ieșire", n.name)))?;
+            let val = n
+                .attribute
+                .iter()
+                .find(|a| a.name == "value")
+                .and_then(|a| a.t.as_ref())
+                .ok_or_else(|| {
+                    Error::Unsupported(format!(
+                        "Constant {:?}: doar atributul `value` (tensor) e suportat în v0.1",
+                        n.name
+                    ))
+                })?;
+            let dtype = DType::from_onnx(val.data_type)?;
+            let shape: Vec<usize> = val.dims.iter().map(|&d| d as usize).collect();
+            let raw = extract_raw(val, dtype)?;
+            initializers.insert(
+                out.clone(),
+                InitializerData {
+                    dtype,
+                    shape: shape.clone(),
+                    raw,
+                },
+            );
+            tensors.insert(
+                out.clone(),
+                Tensor {
+                    name: out.clone(),
+                    dtype,
+                    shape,
+                    kind: TensorKind::Initializer,
+                },
+            );
+            continue;
+        }
+
         let name = if n.name.is_empty() {
             format!("{}_{}", n.op_type.to_lowercase(), i)
         } else {

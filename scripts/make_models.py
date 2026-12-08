@@ -166,12 +166,64 @@ def m1_int_ops():
     return _finish(graph, "m1_int_ops")
 
 
+def m1_constant():
+    """Constant -> Add: Constant devine ROM, nod de formă."""
+    c = helper.make_tensor("cval", TensorProto.INT32, [1, 5], [10, -3, 7, 0, 100])
+    x = helper.make_tensor_value_info("X", TensorProto.INT32, [1, 5])
+    y = helper.make_tensor_value_info("Y", TensorProto.INT32, [1, 5])
+    nodes = [
+        helper.make_node("Constant", [], ["K"], name="const0", value=c),
+        helper.make_node("Add", ["X", "K"], ["Y"], name="add0"),
+    ]
+    graph = helper.make_graph(nodes, "m1_constant", [x], [y])
+    return _finish(graph, "m1_constant")
+
+
+def m1_matmul_i64():
+    """MatMul pe i64 [1,4]x[4,3] (clasa R) — acoperă acumularea i64 în gate."""
+    rng = np.random.default_rng(7)
+    w = rng.integers(-100, 100, size=(4, 3), dtype=np.int64)
+    winit = helper.make_tensor("W", TensorProto.INT64, [4, 3], w.flatten().tolist())
+    x = helper.make_tensor_value_info("X", TensorProto.INT64, [1, 4])
+    y = helper.make_tensor_value_info("Y", TensorProto.INT64, [1, 3])
+    n = helper.make_node("MatMul", ["X", "W"], ["Y"], name="mm0")
+    graph = helper.make_graph([n], "m1_matmul_i64", [x], [y], initializer=[winit])
+    return _finish(graph, "m1_matmul_i64")
+
+
+def m1_broadcast():
+    """Add cu broadcast real [1,5] + [1,1] — acoperă broadcast-ul în gate."""
+    bval = helper.make_tensor("B", TensorProto.INT32, [1, 1], [7])
+    x = helper.make_tensor_value_info("X", TensorProto.INT32, [1, 5])
+    y = helper.make_tensor_value_info("Y", TensorProto.INT32, [1, 5])
+    n = helper.make_node("Add", ["X", "B"], ["Y"], name="add_bc")
+    graph = helper.make_graph([n], "m1_broadcast", [x], [y], initializer=[bval])
+    return _finish(graph, "m1_broadcast")
+
+
+def m1_cast_widths():
+    """Cast cu lățimi diferite: i32->i8 (trunchiere) și i8->i32 (extindere semn)."""
+    x = helper.make_tensor_value_info("X", TensorProto.INT32, [1, 6])
+    small = helper.make_tensor_value_info("SMALL", TensorProto.INT8, [1, 6])
+    wide = helper.make_tensor_value_info("WIDE", TensorProto.INT32, [1, 6])
+    nodes = [
+        helper.make_node("Cast", ["X"], ["SMALL"], name="cast_down", to=TensorProto.INT8),
+        helper.make_node("Cast", ["SMALL"], ["WIDE"], name="cast_up", to=TensorProto.INT32),
+    ]
+    graph = helper.make_graph(nodes, "m1_cast_widths", [x], [small, wide])
+    return _finish(graph, "m1_cast_widths")
+
+
 MODELS = {
     "m0_add_relu": m0_add_relu,
     "m1_mlp_i32": m1_mlp_i32,
     "m1_two_inputs": m1_two_inputs,
     "m1_reshape_chain": m1_reshape_chain,
     "m1_int_ops": m1_int_ops,
+    "m1_constant": m1_constant,
+    "m1_matmul_i64": m1_matmul_i64,
+    "m1_broadcast": m1_broadcast,
+    "m1_cast_widths": m1_cast_widths,
 }
 for _dt in ["f32", "f64", "f16", "bf16", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bool"]:
     MODELS[f"m1_identity_{_dt}"] = _make_identity(_dt)

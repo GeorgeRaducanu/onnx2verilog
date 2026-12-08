@@ -234,6 +234,8 @@ pub struct AttributeProto {
     pub attr_type: i32,
     pub floats: Vec<f32>,
     pub ints: Vec<i64>,
+    /// Tensorul `t` (pentru atributul `value` al lui `Constant`), field 5.
+    pub t: Option<TensorProto>,
 }
 
 fn utf8(bytes: &[u8]) -> Result<String> {
@@ -482,6 +484,7 @@ impl AttributeProto {
                 (2, WireType::Fixed32) => a.f = f32::from_bits(r.read_fixed32()?),
                 (3, WireType::Varint) => a.i = r.read_varint()? as i64,
                 (4, WireType::Len) => a.s = r.read_len()?.to_vec(),
+                (5, WireType::Len) => a.t = Some(TensorProto::decode(r.read_len()?, r.base)?),
                 (20, WireType::Varint) => a.attr_type = r.read_varint()? as i32,
                 (7, WireType::Len) => {
                     let b = r.read_len()?;
