@@ -38,12 +38,20 @@ pub struct CompileReport {
     pub cycles_note: String,
 }
 
+/// Opțiuni de compilare (plan §9).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CompileOptions {
+    /// `--dump-all`: dump per-nod pentru `check --per-node`.
+    pub dump_all: bool,
+}
+
 /// Compilează un graf în `out_dir`. Dacă `vectors` e dat, scrie vec_*.hex și tb.
 pub fn compile(
     graph: &Graph,
     registry: &Registry,
     out_dir: &Path,
     vectors: Option<&Vectors>,
+    opts: CompileOptions,
 ) -> Result<CompileReport> {
     std::fs::create_dir_all(out_dir)?;
     graph.check_ranks()?;
@@ -152,7 +160,10 @@ pub fn compile(
     // 4. Vectori + testbench (dacă avem vectori).
     let cycles_note = if let Some(vecs) = vectors {
         write_vectors(graph, out_dir, vecs, &mut files)?;
-        let tb = emit_testbench(graph, vecs.cases.len())?;
+        if opts.dump_all {
+            write_pernode_ref(graph, &plan, out_dir, vecs, &mut files)?;
+        }
+        let tb = emit_testbench(graph, &plan, vecs.cases.len(), opts.dump_all)?;
         std::fs::write(out_dir.join("tb_top.v"), tb)?;
         files.push("tb_top.v".into());
         "ciclurile se raportează de testbench".into()

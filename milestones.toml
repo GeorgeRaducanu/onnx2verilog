@@ -8,7 +8,7 @@ dtypes = ["i32"]
 cases_min = 50
 
 [m1]
-models = ["m1_mlp_i32", "m1_two_inputs", "m1_reshape_chain"]
+models = ["m1_identity_i32", "m1_identity_f32", "m1_identity_f64", "m1_identity_bf16", "m1_identity_i8", "m1_identity_bool", "m1_int_ops", "m1_two_inputs", "m1_reshape_chain", "m1_mlp_i32"]
 ops    = ["Add", "Sub", "Mul", "Relu", "Neg", "Abs", "Max", "Min", "MatMul", "Cast"]
 dtypes = ["i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bool", "f32", "f64", "bf16", "f16"]
 

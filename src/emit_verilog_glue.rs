@@ -307,6 +307,72 @@ fn emit_fsm(s: &mut String, graph: &Graph, plan: &MemPlan) -> Result<()> {
     Ok(())
 }
 
+/// Scrie `pernode_ref.hex` (valorile ref pentru fiecare ieșire de nod de calcul,
+/// pe fiecare caz) și `pernode.json` (descriptorul nodurilor), pentru --dump-all.
+fn write_pernode_ref(
+    graph: &Graph,
+    plan: &MemPlan,
+    out_dir: &Path,
+    vecs: &Vectors,
+    files: &mut Vec<String>,
+) -> Result<()> {
+    use std::collections::HashMap as Map;
+
+    // Lista de noduri de calcul: (nume_nod, tensor_canonic_ieșire, dtype, numel).
+    let mut descr: Vec<(String, String, DType, usize)> = Vec::new();
+    for &ni in &plan.compute_order {
+        let node = &graph.nodes[ni];
+        let out = &node.outputs[0];
+        let canon = plan.alias.canonical(out).to_string();
+        let t = &graph.tensors[&canon];
+        descr.push((node.name.clone(), canon, t.dtype, t.numel()));
+    }
+
+    let mut ref_lines: Vec<String> = Vec::new();
+    for case in &vecs.cases {
+        let mut feeds: Map<String, Vec<u8>> = Map::new();
+        for name in &graph.inputs {
+            let tv = case
+                .inputs
+                .get(name)
+                .ok_or_else(|| Error::Graph(format!("vectorul nu are intrarea {name:?}")))?;
+            feeds.insert(name.clone(), tv.to_bytes()?);
+        }
+        let all = refs::run_graph_all(graph, &feeds)?;
+        for (_nname, canon, dtype, _numel) in &descr {
+            let bytes = all
+                .get(canon)
+                .ok_or_else(|| Error::Graph(format!("ref nu a produs tensorul {canon:?}")))?;
+            for l in hexio::bytes_to_hex_lines(bytes, *dtype)? {
+                ref_lines.push(l);
+            }
+        }
+    }
+    hexio::write_hex_file(&out_dir.join("pernode_ref.hex"), &ref_lines)?;
+    files.push("pernode_ref.hex".into());
+
+    // pernode.json: lista nodurilor cu numel (pentru check --per-node).
+    let mut json = String::from("{\"nodes\":[");
+    for (i, (nname, canon, dtype, numel)) in descr.iter().enumerate() {
+        if i > 0 {
+            json.push(',');
+        }
+        json.push_str(&format!(
+            "{{\"node\":\"{}\",\"tensor\":\"{}\",\"dtype\":\"{}\",\"numel\":{}}}",
+            nname,
+            canon,
+            dtype.name(),
+            numel
+        ));
+    }
+    json.push_str("],\"cases\":");
+    json.push_str(&vecs.cases.len().to_string());
+    json.push('}');
+    std::fs::write(out_dir.join("pernode.json"), json)?;
+    files.push("pernode.json".into());
+    Ok(())
+}
+
 /// Scrie vec_in.hex, vec_ref.hex, vec_exp.hex din vectori (plan §8).
 fn write_vectors(
     graph: &Graph,
@@ -368,7 +434,12 @@ fn write_vectors(
 
 /// Emite testbench-ul (plan §11): $readmemh vec_in.hex, rulează N cazuri, scrie
 /// sim_out.hex, compară cu vec_ref.hex, afișează PASS / FAIL n/m, watchdog.
-fn emit_testbench(graph: &Graph, n_cases: usize) -> Result<String> {
+fn emit_testbench(
+    graph: &Graph,
+    plan: &MemPlan,
+    n_cases: usize,
+    dump_all: bool,
+) -> Result<String> {
     let in_per_case: usize = graph.inputs.iter().map(|n| graph.tensors[n].numel()).sum();
     let out_per_case: usize = graph.outputs.iter().map(|n| graph.tensors[n].numel()).sum();
     let total_in = in_per_case * n_cases;
@@ -425,6 +496,29 @@ fn emit_testbench(graph: &Graph, n_cases: usize) -> Result<String> {
     s.push_str(&format!("    reg [{}:0] sout [0:{}];\n", max_w - 1, total_out.max(1) - 1));
     s.push_str("    integer in_ptr, out_ptr, errors, cyc, i;\n\n");
 
+    // Per-nod (--dump-all): dump al memoriei fiecărui nod de calcul, pe caz.
+    let pernode_total = if dump_all {
+        let per_case: usize = plan
+            .compute_order
+            .iter()
+            .map(|&ni| {
+                let out = &graph.nodes[ni].outputs[0];
+                graph.tensors[plan.alias.canonical(out)].numel()
+            })
+            .sum();
+        per_case * n_cases
+    } else {
+        0
+    };
+    if dump_all {
+        s.push_str(&format!(
+            "    reg [{}:0] spn [0:{}];\n",
+            max_w - 1,
+            pernode_total.max(1) - 1
+        ));
+        s.push_str("    integer pn_ptr, jj;\n\n");
+    }
+
     // Per-caz numele și numel-urile (pentru încărcare/emitere).
     s.push_str("    integer c;\n");
     s.push_str("    integer watchdog;\n\n");
@@ -433,6 +527,9 @@ fn emit_testbench(graph: &Graph, n_cases: usize) -> Result<String> {
     s.push_str("        $readmemh(\"vec_in.hex\", vin);\n");
     s.push_str("        $readmemh(\"vec_ref.hex\", vref);\n");
     s.push_str("        errors = 0; in_ptr = 0; out_ptr = 0; cyc = 0;\n");
+    if dump_all {
+        s.push_str("        pn_ptr = 0;\n");
+    }
     for (k, _) in graph.inputs.iter().enumerate() {
         s.push_str(&format!("        in{k}_valid = 0; in{k}_data = 0;\n"));
     }
@@ -450,6 +547,9 @@ fn emit_testbench(graph: &Graph, n_cases: usize) -> Result<String> {
         "            $display(\"FAIL %0d/{total_out}\", errors);\n"
     ));
     s.push_str("        $writememh(\"sim_out.hex\", sout);\n");
+    if dump_all {
+        s.push_str("        $writememh(\"sim_pernode.hex\", spn);\n");
+    }
     s.push_str("        $display(\"cicluri: %0d\", cyc);\n");
     s.push_str("        $finish;\n");
     s.push_str("    end\n\n");
@@ -497,6 +597,26 @@ fn emit_testbench(graph: &Graph, n_cases: usize) -> Result<String> {
         s.push_str("                end\n");
         s.push_str("            end\n");
     }
+
+    // Dump per-nod: după ce cazul s-a încheiat, citește memoria canonică a
+    // fiecărui nod de calcul (fără reutilizare în v0.1, valoarea finală persistă).
+    if dump_all {
+        for &ni in &plan.compute_order {
+            let out = &graph.nodes[ni].outputs[0];
+            let canon = plan.alias.canonical(out);
+            let m = sanitize(canon);
+            let numel = graph.tensors[canon].numel();
+            s.push_str(&format!(
+                "            for (jj = 0; jj < {numel}; jj = jj + 1) begin\n"
+            ));
+            s.push_str(&format!(
+                "                spn[pn_ptr] = dut.{m}_inst.mem[jj];\n"
+            ));
+            s.push_str("                pn_ptr = pn_ptr + 1;\n");
+            s.push_str("            end\n");
+        }
+    }
+
     s.push_str("        end\n");
     s.push_str("    endtask\n");
 

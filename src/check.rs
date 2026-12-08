@@ -77,6 +77,123 @@ pub fn check_dir(out_dir: &Path) -> Result<(CheckResult, CheckResult)> {
     Ok((rtl_vs_ref, ref_vs_exp))
 }
 
+/// Rezultatul comparației per-nod.
+#[derive(Debug)]
+pub struct PerNodeResult {
+    pub total: usize,
+    pub mismatches: usize,
+    pub first_bad_node: Option<String>,
+    pub first_bad_case: Option<usize>,
+}
+
+impl PerNodeResult {
+    pub fn ok(&self) -> bool {
+        self.mismatches == 0
+    }
+}
+
+/// Compară per-nod RTL vs ref folosind pernode_ref.hex / sim_pernode.hex și
+/// descriptorul pernode.json (compile --dump-all). Raportează primul nod divergent.
+pub fn check_per_node(out_dir: &Path) -> Result<PerNodeResult> {
+    let descr_text = std::fs::read_to_string(out_dir.join("pernode.json"))
+        .map_err(|e| Error::Graph(format!("lipsă pernode.json (compile --dump-all?): {e}")))?;
+    // Parse minimal: extrage numele nodurilor și numel-urile în ordine.
+    let nodes = parse_pernode(&descr_text)?;
+    let n_cases = parse_cases(&descr_text)?;
+
+    let refl = read_hex_lines(&out_dir.join("pernode_ref.hex"))?;
+    let siml = read_hex_lines(&out_dir.join("sim_pernode.hex"))?;
+
+    let per_case: usize = nodes.iter().map(|(_, numel)| numel).sum();
+    let expected = per_case * n_cases;
+    if refl.len() != expected {
+        return Err(Error::Graph(format!(
+            "pernode_ref.hex are {} linii, aștept {}",
+            refl.len(),
+            expected
+        )));
+    }
+
+    let mut total = 0usize;
+    let mut mismatches = 0usize;
+    let mut first_bad_node = None;
+    let mut first_bad_case = None;
+
+    let mut idx = 0usize;
+    for case in 0..n_cases {
+        for (name, numel) in &nodes {
+            for _ in 0..*numel {
+                total += 1;
+                let r = refl.get(idx).map(|s| s.as_str()).unwrap_or("");
+                let v = siml.get(idx).map(|s| s.as_str()).unwrap_or("");
+                let nr = u64::from_str_radix(r, 16).unwrap_or(u64::MAX);
+                let nv = u64::from_str_radix(v, 16).unwrap_or(u64::MAX - 1);
+                if nr != nv {
+                    mismatches += 1;
+                    if first_bad_node.is_none() {
+                        first_bad_node = Some(name.clone());
+                        first_bad_case = Some(case);
+                    }
+                }
+                idx += 1;
+            }
+        }
+    }
+
+    Ok(PerNodeResult {
+        total,
+        mismatches,
+        first_bad_node,
+        first_bad_case,
+    })
+}
+
+/// Parse minimal al listei de noduri din pernode.json: (nume, numel) în ordine.
+fn parse_pernode(text: &str) -> Result<Vec<(String, usize)>> {
+    let mut out = Vec::new();
+    // Caută fiecare "node":"..." urmat de "numel":N.
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while let Some(p) = text[i..].find("\"node\":\"") {
+        let start = i + p + "\"node\":\"".len();
+        let end = text[start..]
+            .find('"')
+            .ok_or_else(|| Error::Graph("pernode.json: nume de nod neterminat".into()))?;
+        let name = text[start..start + end].to_string();
+        // găsește "numel": după acest nod
+        let after = start + end;
+        let np = text[after..]
+            .find("\"numel\":")
+            .ok_or_else(|| Error::Graph("pernode.json: lipsește numel".into()))?;
+        let num_start = after + np + "\"numel\":".len();
+        let mut j = num_start;
+        while j < bytes.len() && bytes[j].is_ascii_digit() {
+            j += 1;
+        }
+        let numel: usize = text[num_start..j]
+            .parse()
+            .map_err(|e| Error::Graph(format!("pernode.json numel invalid: {e}")))?;
+        out.push((name, numel));
+        i = j;
+    }
+    Ok(out)
+}
+
+fn parse_cases(text: &str) -> Result<usize> {
+    let p = text
+        .find("\"cases\":")
+        .ok_or_else(|| Error::Graph("pernode.json: lipsește cases".into()))?;
+    let start = p + "\"cases\":".len();
+    let bytes = text.as_bytes();
+    let mut j = start;
+    while j < bytes.len() && bytes[j].is_ascii_digit() {
+        j += 1;
+    }
+    text[start..j]
+        .parse()
+        .map_err(|e| Error::Graph(format!("pernode.json cases invalid: {e}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -48,7 +48,14 @@ fn missing_template_names_node() {
     .expect("încărcare registru");
 
     let tmp = std::env::temp_dir().join(format!("o2v_neg_{}", std::process::id()));
-    let err = emit_verilog::compile(&graph, &reg, &tmp, None).unwrap_err();
+    let err = emit_verilog::compile(
+        &graph,
+        &reg,
+        &tmp,
+        None,
+        emit_verilog::CompileOptions::default(),
+    )
+    .unwrap_err();
     match err {
         Error::MissingTemplate { node, op, .. } => {
             assert_eq!(node, "foo_node", "eroarea trebuie să numească nodul");

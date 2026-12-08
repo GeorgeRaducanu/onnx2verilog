@@ -127,6 +127,62 @@ pub fn run_graph(
     Ok(result)
 }
 
+/// Ca `run_graph`, dar întoarce toate valorile calculate (toți tensorii),
+/// pentru modul `--dump-all` și `check --per-node`.
+pub fn run_graph_all(
+    graph: &Graph,
+    feeds: &std::collections::HashMap<String, Vec<u8>>,
+) -> Result<std::collections::HashMap<String, Vec<u8>>> {
+    use std::collections::HashMap;
+    let mut values: HashMap<String, Vec<u8>> = HashMap::new();
+    for (name, raw) in feeds {
+        values.insert(name.clone(), raw.clone());
+    }
+    for (name, init) in &graph.initializers {
+        values.insert(name.clone(), init.raw.clone());
+    }
+    let order = graph.topo_order()?;
+    for &i in &order {
+        let node = &graph.nodes[i];
+        let out_name = node
+            .outputs
+            .first()
+            .ok_or_else(|| Error::Graph(format!("nodul {:?} nu are ieșire", node.name)))?;
+        if crate::shape_ops::is_shape_op(&node.op_type) {
+            let di = crate::shape_ops::data_input_index(&node.op_type);
+            let data_in = node
+                .inputs
+                .get(di)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    Error::Graph(format!("operatorul de formă {:?} fără intrare", node.name))
+                })?;
+            let raw = values
+                .get(data_in)
+                .cloned()
+                .ok_or_else(|| Error::Graph(format!("valoare lipsă pentru {data_in:?}")))?;
+            values.insert(out_name.clone(), raw);
+            continue;
+        }
+        let out_t = &graph.tensors[out_name];
+        let mut ins = Vec::new();
+        for in_name in node.inputs.iter().filter(|s| !s.is_empty()) {
+            let t = &graph.tensors[in_name];
+            let raw = values
+                .get(in_name)
+                .ok_or_else(|| Error::Graph(format!("valoare lipsă pentru {in_name:?}")))?;
+            ins.push(RefInput {
+                dtype: t.dtype,
+                shape: &t.shape,
+                raw,
+            });
+        }
+        let out = eval_node(&node.op_type, out_t.dtype, &out_t.shape, &ins)?;
+        values.insert(out_name.clone(), out.raw);
+    }
+    Ok(values)
+}
+
 /// Helper: broadcast index pentru elementul plat `k` în shape-ul de ieșire,
 /// întorcând indexul plat în shape-ul de intrare `in_shape`.
 pub(crate) fn broadcast_src_index(out_shape: &[usize], in_shape: &[usize], k: usize) -> usize {

@@ -180,6 +180,33 @@ def pick_oracle(model, feeds_np, which):
     raise RuntimeError("niciun oracol nu a rulat modelul:\n  " + "\n  ".join(errors))
 
 
+def _expose_all_node_outputs(model):
+    """Adaugă fiecare ieșire de nod ca ieșire de graf, apoi re-rulează shape
+    inference. Ieșirile originale rămân primele, în ordine."""
+    from onnx import shape_inference
+
+    g = model.graph
+    existing = {o.name for o in g.output}
+    # value_info-urile cunoscute pentru tip/shape
+    vi_by_name = {vi.name: vi for vi in g.value_info}
+    vi_by_name.update({vi.name: vi for vi in g.input})
+    vi_by_name.update({vi.name: vi for vi in g.output})
+
+    for node in g.node:
+        for out in node.output:
+            if not out or out in existing:
+                continue
+            existing.add(out)
+            if out in vi_by_name:
+                g.output.append(vi_by_name[out])
+            else:
+                # tip necunoscut: lăsăm shape inference să-l completeze
+                vi = g.output.add()
+                vi.name = out
+    model = shape_inference.infer_shapes(model, strict_mode=False)
+    return model
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("model")
@@ -188,9 +215,18 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--random", type=int, default=50)
     ap.add_argument("--kinds", default="random,edge")
+    ap.add_argument(
+        "--dump-all",
+        action="store_true",
+        help="adaugă fiecare ieșire de nod ca ieșire de graf (pentru check --per-node)",
+    )
     args = ap.parse_args()
 
     model = onnx.load(args.model)
+
+    if args.dump_all:
+        model = _expose_all_node_outputs(model)
+
     ins = graph_inputs(model)
     outs = graph_outputs(model)
     rng = np.random.default_rng(args.seed)

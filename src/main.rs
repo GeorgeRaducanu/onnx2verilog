@@ -47,11 +47,17 @@ enum Cmd {
         /// Fișier vectors.json (pentru vec_*.hex și testbench).
         #[arg(long)]
         vectors: Option<PathBuf>,
+        /// Dump per-nod (pentru check --per-node).
+        #[arg(long)]
+        dump_all: bool,
     },
     /// Verifică rezultatele: RTL vs ref (exact) și ref vs oracol (per clasă).
     Check {
         #[arg(long, default_value = "out")]
         out_dir: PathBuf,
+        /// Comparație per-nod (necesită compile --dump-all).
+        #[arg(long)]
+        per_node: bool,
     },
 }
 
@@ -76,12 +82,27 @@ fn main() -> Result<()> {
             out_dir,
             templates,
             vectors,
-        } => compile(&model, &out_dir, &templates, vectors.as_deref()),
-        Cmd::Check { out_dir } => check(&out_dir),
+            dump_all,
+        } => compile(&model, &out_dir, &templates, vectors.as_deref(), dump_all),
+        Cmd::Check { out_dir, per_node } => check(&out_dir, per_node),
     }
 }
 
-fn check(out_dir: &std::path::Path) -> Result<()> {
+fn check(out_dir: &std::path::Path, per_node: bool) -> Result<()> {
+    if per_node {
+        let report = onnx2verilog::check::check_per_node(out_dir)?;
+        if report.ok() {
+            println!("PASS per-node {}/{} noduri", report.total, report.total);
+            return Ok(());
+        }
+        println!(
+            "FAIL per-node: primul nod divergent: {} (caz {}, {} nepotriviri)",
+            report.first_bad_node.as_deref().unwrap_or("?"),
+            report.first_bad_case.unwrap_or(0),
+            report.mismatches
+        );
+        anyhow::bail!("verificare per-node eșuată");
+    }
     let (rtl_vs_ref, ref_vs_exp) = onnx2verilog::check::check_dir(out_dir)?;
     if rtl_vs_ref.ok() {
         println!("PASS rtl==ref {}/{}", rtl_vs_ref.total, rtl_vs_ref.total);
@@ -115,6 +136,7 @@ fn compile(
     out_dir: &std::path::Path,
     templates: &std::path::Path,
     vectors: Option<&std::path::Path>,
+    dump_all: bool,
 ) -> Result<()> {
     let graph =
         onnx_loader::load_path(model).with_context(|| format!("încărcare model {model:?}"))?;
@@ -124,7 +146,8 @@ fn compile(
         Some(p) => Some(Vectors::load(p).with_context(|| format!("vectori {p:?}"))?),
         None => None,
     };
-    let report = emit_verilog::compile(&graph, &reg, out_dir, vecs.as_ref())?;
+    let opts = emit_verilog::CompileOptions { dump_all };
+    let report = emit_verilog::compile(&graph, &reg, out_dir, vecs.as_ref(), opts)?;
     println!("compile: {} fișiere în {out_dir:?}", report.files.len());
     for f in &report.files {
         println!("  {f}");
