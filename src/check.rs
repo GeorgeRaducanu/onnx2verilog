@@ -47,10 +47,12 @@ pub fn compare_exact(a: &Path, b: &Path) -> Result<CheckResult> {
     let mut mismatches = 0;
     let mut first_diff = None;
     for (i, (x, y)) in la.iter().zip(lb.iter()).enumerate() {
-        // Normalizează: compară valorile numerice (ignoră zerourile din față).
-        let nx = u64::from_str_radix(x, 16).unwrap_or(u64::MAX);
-        let ny = u64::from_str_radix(y, 16).unwrap_or(u64::MAX - 1);
-        if nx != ny {
+        // Compară valorile pe 64 de biți. Parse eșuat (ex. "xxxx" din X în sim)
+        // => nepotrivire explicită, nu coliziune de santinele.
+        let nx = u64::from_str_radix(x, 16).ok();
+        let ny = u64::from_str_radix(y, 16).ok();
+        let eq = matches!((nx, ny), (Some(a), Some(b)) if a == b);
+        if !eq {
             mismatches += 1;
             if first_diff.is_none() {
                 first_diff = Some(i);
@@ -126,9 +128,10 @@ pub fn check_per_node(out_dir: &Path) -> Result<PerNodeResult> {
                 total += 1;
                 let r = refl.get(idx).map(|s| s.as_str()).unwrap_or("");
                 let v = siml.get(idx).map(|s| s.as_str()).unwrap_or("");
-                let nr = u64::from_str_radix(r, 16).unwrap_or(u64::MAX);
-                let nv = u64::from_str_radix(v, 16).unwrap_or(u64::MAX - 1);
-                if nr != nv {
+                let nr = u64::from_str_radix(r, 16).ok();
+                let nv = u64::from_str_radix(v, 16).ok();
+                let eq = matches!((nr, nv), (Some(a), Some(b)) if a == b);
+                if !eq {
                     mismatches += 1;
                     if first_bad_node.is_none() {
                         first_bad_node = Some(name.clone());

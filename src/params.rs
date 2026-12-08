@@ -71,12 +71,48 @@ fn unary_op_code(op: &str) -> Option<i64> {
     })
 }
 
+/// Accesează un tensor sau întoarce o eroare clară (fără panică în lib).
+fn tensor<'a>(graph: &'a Graph, name: &str, node: &Node) -> Result<&'a crate::ir::Tensor> {
+    graph.tensors.get(name).ok_or_else(|| Error::Shape {
+        op: node.op_type.clone(),
+        node: node.name.clone(),
+        msg: format!("tensor necunoscut {name:?} (shape lipsă? rulează prep_model.py)"),
+    })
+}
+
+/// Intrările non-vide ale unui nod, verificând numărul minim așteptat.
+fn inputs(node: &Node, want: usize) -> Result<Vec<&String>> {
+    let ins: Vec<&String> = node.inputs.iter().filter(|x| !x.is_empty()).collect();
+    if ins.len() < want {
+        return Err(Error::Shape {
+            op: node.op_type.clone(),
+            node: node.name.clone(),
+            msg: format!("aștept {want} intrări, am {}", ins.len()),
+        });
+    }
+    Ok(ins)
+}
+
+/// Tensorul de ieșire al unui nod (prima ieșire non-vidă).
+fn output<'a>(graph: &'a Graph, node: &'a Node) -> Result<&'a crate::ir::Tensor> {
+    let out = node
+        .outputs
+        .first()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| Error::Shape {
+            op: node.op_type.clone(),
+            node: node.name.clone(),
+            msg: "nodul nu are ieșire".into(),
+        })?;
+    tensor(graph, out, node)
+}
+
 /// Parametrii unui operator binar elementwise pe întregi (schelet `o2v_ew_binary`).
 pub fn ew_binary(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
-    let ins: Vec<&String> = node.inputs.iter().filter(|x| !x.is_empty()).collect();
-    let out_t = &graph.tensors[&node.outputs[0]];
-    let a = &graph.tensors[ins[0].as_str()];
-    let b = &graph.tensors[ins[1].as_str()];
+    let ins = inputs(node, 2)?;
+    let out_t = output(graph, node)?;
+    let a = tensor(graph, ins[0], node)?;
+    let b = tensor(graph, ins[1], node)?;
     let d = pad4(&out_t.shape);
     let sa = broadcast_strides4(&out_t.shape, &a.shape);
     let sb = broadcast_strides4(&out_t.shape, &b.shape);
@@ -109,9 +145,9 @@ pub fn ew_binary(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
 
 /// Parametrii unui operator unar elementwise pe întregi (schelet `o2v_ew_unary`).
 pub fn ew_unary(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
-    let ins: Vec<&String> = node.inputs.iter().filter(|x| !x.is_empty()).collect();
-    let out_t = &graph.tensors[&node.outputs[0]];
-    let a = &graph.tensors[ins[0].as_str()];
+    let ins = inputs(node, 1)?;
+    let out_t = output(graph, node)?;
+    let a = tensor(graph, ins[0], node)?;
     let op_code = unary_op_code(&node.op_type)
         .ok_or_else(|| Error::Unsupported(format!("ew_unary op {}", node.op_type)))?;
     let sgn = if out_t.dtype.is_signed_int() { 1 } else { 0 };
@@ -127,9 +163,9 @@ pub fn ew_unary(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
 
 /// Parametrii `Cast` între întregi (schelet `o2v_cast_int`): lățimi + semn sursă.
 pub fn cast_int(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
-    let ins: Vec<&String> = node.inputs.iter().filter(|x| !x.is_empty()).collect();
-    let out_t = &graph.tensors[&node.outputs[0]];
-    let a = &graph.tensors[ins[0].as_str()];
+    let ins = inputs(node, 1)?;
+    let out_t = output(graph, node)?;
+    let a = tensor(graph, ins[0], node)?;
     Ok(vec![
         ("W_IN".into(), a.dtype.bits() as i64),
         ("W_OUT".into(), out_t.dtype.bits() as i64),
@@ -143,10 +179,10 @@ pub fn cast_int(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
 /// Parametrii `MatMul` 2D (schelet `matmul_seq`): M, N, K + lățimi adrese.
 /// Suportă forma clasică [M,K] x [K,N] -> [M,N] (rank 2 în v0.1).
 pub fn matmul(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
-    let ins: Vec<&String> = node.inputs.iter().filter(|x| !x.is_empty()).collect();
-    let a = &graph.tensors[ins[0].as_str()];
-    let b = &graph.tensors[ins[1].as_str()];
-    let out_t = &graph.tensors[&node.outputs[0]];
+    let ins = inputs(node, 2)?;
+    let a = tensor(graph, ins[0], node)?;
+    let b = tensor(graph, ins[1], node)?;
+    let out_t = output(graph, node)?;
     if a.shape.len() != 2 || b.shape.len() != 2 {
         return Err(Error::Shape {
             op: "MatMul".into(),

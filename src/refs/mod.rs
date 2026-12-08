@@ -41,6 +41,26 @@ pub fn eval_node(
     }
 }
 
+/// Validează că fiecare feed are lungimea așteptată (numel × bytes), ca să evite
+/// panici prin indexare în `read_elem` pe un `vectors.json` prost format.
+fn validate_feeds(graph: &Graph, feeds: &std::collections::HashMap<String, Vec<u8>>) -> Result<()> {
+    for (name, raw) in feeds {
+        if let Some(t) = graph.tensors.get(name) {
+            let expected = t.numel() * t.dtype.bytes();
+            if raw.len() != expected {
+                return Err(Error::Graph(format!(
+                    "intrarea {name:?}: {} octeți, aștept {} (numel {} × {} octeți)",
+                    raw.len(),
+                    expected,
+                    t.numel(),
+                    t.dtype.bytes()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Rulează întregul graf cu `ref`-uri, pornind de la intrările date (biți bruți
 /// per nume de tensor). Întoarce octeții fiecărei ieșiri de graf.
 ///
@@ -51,6 +71,8 @@ pub fn run_graph(
 ) -> Result<std::collections::HashMap<String, Vec<u8>>> {
     use std::collections::HashMap;
     let mut values: HashMap<String, Vec<u8>> = HashMap::new();
+
+    validate_feeds(graph, feeds)?;
 
     // Intrări de graf.
     for (name, raw) in feeds {
@@ -135,6 +157,7 @@ pub fn run_graph_all(
 ) -> Result<std::collections::HashMap<String, Vec<u8>>> {
     use std::collections::HashMap;
     let mut values: HashMap<String, Vec<u8>> = HashMap::new();
+    validate_feeds(graph, feeds)?;
     for (name, raw) in feeds {
         values.insert(name.clone(), raw.clone());
     }

@@ -29,12 +29,19 @@ module o2v_cast_int #(
     assign in0_addr = k[AW_IN0-1:0];
     assign out_addr = k[AW_OUT-1:0];
 
-    // Extindere/trunchiere la W_OUT. Construim pe o lățime amplă și tăiem.
+    // Extindere/trunchiere la W_OUT, fără replicare cu factor 0 (valid în
+    // Verilog-2001 strict chiar când W_IN == 64).
     wire sign_bit = in0_rdata[W_IN-1];
-    // Vector extins pe max(W_IN,W_OUT)+... — folosim 64 ca limită (dtype ≤ 64b).
-    wire [63:0] ext = (SGN_IN && sign_bit)
-        ? {{(64-W_IN){1'b1}}, in0_rdata}
-        : {{(64-W_IN){1'b0}}, in0_rdata};
+    // Vector de lucru pe 64 de biți: biții [W_IN-1:0] = valoarea; biții de sus =
+    // semnul (dacă signed) sau 0. Construim prin selecție pe biți, nu prin {{0{..}}}.
+    reg [63:0] ext;
+    integer bi;
+    always @(*) begin
+        for (bi = 0; bi < 64; bi = bi + 1) begin
+            if (bi < W_IN) ext[bi] = in0_rdata[bi];
+            else           ext[bi] = (SGN_IN && sign_bit) ? 1'b1 : 1'b0;
+        end
+    end
     assign out_wdata = ext[W_OUT-1:0];
     assign out_we = (state == S_WR);
 

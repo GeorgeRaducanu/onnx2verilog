@@ -376,31 +376,8 @@ fn emit_op_instance(
     // Parametrii vin din furnizorii modulari (src/params.rs).
     let params = crate::params::provide(graph, node, out_t.dtype)?;
 
-    s.push_str(&format!("    {} #(\n", t.module));
-    for (i, (pname, pval)) in params.iter().enumerate() {
-        let comma = if i + 1 < params.len() { "," } else { "" };
-        s.push_str(&format!("        .{pname}({pval}){comma}\n"));
-    }
-    s.push_str(&format!("    ) op{k}_inst (\n"));
-    s.push_str("        .clk(clk), .rst_n(rst_n),\n");
-    s.push_str(&format!("        .start(start_{k}), .done(done_{k}),\n"));
-
-    // Porturi de citire: wire dedicate op{k}_inN_addr/rdata.
-    for (ii, inp) in ins.iter().enumerate() {
-        let w = graph.tensors[inp.as_str()].dtype.bits();
-        let aw = addr_width(graph.tensors[inp.as_str()].numel());
-        s.push_str(&format!(
-            "        .in{ii}_addr(op{k}_in{ii}_addr), .in{ii}_rdata(op{k}_in{ii}_rdata),\n"
-        ));
-        // declarăm wire-urile înainte (le colectăm mai jos via declare set)
-        let _ = (w, aw);
-    }
-    s.push_str(&format!(
-        "        .out_addr(op{k}_out_addr), .out_wdata(op{k}_out_wdata), .out_we(op{k}_out_we)\n"
-    ));
-    s.push_str("    );\n");
-
-    // Declară wire-urile operatorului.
+    // Declară wire-urile operatorului ÎNAINTE de instanță (evită plase implicite
+    // de 1 bit sub regula Verilog-2001 a plaselor implicite — review RTL C1).
     for (ii, inp) in ins.iter().enumerate() {
         let w = graph.tensors[inp.as_str()].dtype.bits();
         let aw = addr_width(graph.tensors[inp.as_str()].numel());
@@ -412,6 +389,26 @@ fn emit_op_instance(
     s.push_str(&format!("    wire [{}:0] op{k}_out_addr;\n", oaw - 1));
     s.push_str(&format!("    wire [{}:0] op{k}_out_wdata;\n", ow - 1));
     s.push_str(&format!("    wire op{k}_out_we;\n"));
+
+    s.push_str(&format!("    {} #(\n", t.module));
+    for (i, (pname, pval)) in params.iter().enumerate() {
+        let comma = if i + 1 < params.len() { "," } else { "" };
+        s.push_str(&format!("        .{pname}({pval}){comma}\n"));
+    }
+    s.push_str(&format!("    ) op{k}_inst (\n"));
+    s.push_str("        .clk(clk), .rst_n(rst_n),\n");
+    s.push_str(&format!("        .start(start_{k}), .done(done_{k}),\n"));
+
+    // Conexiuni porturi de citire.
+    for (ii, _inp) in ins.iter().enumerate() {
+        s.push_str(&format!(
+            "        .in{ii}_addr(op{k}_in{ii}_addr), .in{ii}_rdata(op{k}_in{ii}_rdata),\n"
+        ));
+    }
+    s.push_str(&format!(
+        "        .out_addr(op{k}_out_addr), .out_wdata(op{k}_out_wdata), .out_we(op{k}_out_we)\n"
+    ));
+    s.push_str("    );\n");
 
     Ok(())
 }
