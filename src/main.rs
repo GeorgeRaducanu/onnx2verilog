@@ -1,0 +1,141 @@
+//! CLI onnx2verilog (plan §9). `anyhow` doar aici.
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+
+use onnx2verilog::ir::TensorKind;
+use onnx2verilog::registry::{Registry, Status};
+use onnx2verilog::{onnx_loader, shapes};
+
+#[derive(Parser)]
+#[command(
+    name = "onnx2verilog",
+    version,
+    about = "ONNX → Verilog-2001, op-cu-op"
+)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Afișează nodurile, dtype-urile, shape-urile și template-ul găsit (sau MISSING).
+    Inspect {
+        /// Calea către modelul .onnx.
+        model: PathBuf,
+        /// Directorul de template-uri.
+        #[arg(long, default_value = "templates")]
+        templates: PathBuf,
+    },
+    /// Listează registrul de template-uri cu status, clasă și signaturi.
+    Templates {
+        #[command(subcommand)]
+        sub: TemplatesCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum TemplatesCmd {
+    /// Listează toate template-urile.
+    List {
+        #[arg(long, default_value = "templates")]
+        templates: PathBuf,
+    },
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.cmd {
+        Cmd::Inspect { model, templates } => inspect(&model, &templates),
+        Cmd::Templates { sub } => match sub {
+            TemplatesCmd::List { templates } => templates_list(&templates),
+        },
+    }
+}
+
+fn inspect(model: &std::path::Path, templates: &std::path::Path) -> Result<()> {
+    let graph =
+        onnx_loader::load_path(model).with_context(|| format!("încărcare model {model:?}"))?;
+    graph.check_ranks()?;
+    let reg = Registry::load(templates)
+        .with_context(|| format!("încărcare template-uri din {templates:?}"))?;
+
+    println!("graf: {} (opset {})", graph.name, graph.opset);
+    println!("intrări:");
+    for name in &graph.inputs {
+        if let Some(t) = graph.tensors.get(name) {
+            println!("  {name}: {} {:?}", t.dtype.name(), t.shape);
+        }
+    }
+    println!("ieșiri:");
+    for name in &graph.outputs {
+        if let Some(t) = graph.tensors.get(name) {
+            println!("  {name}: {} {:?}", t.dtype.name(), t.shape);
+        }
+    }
+
+    let order = graph.topo_order()?;
+    println!("noduri (ordine topologică):");
+    let mut missing = 0usize;
+    for &i in &order {
+        let node = &graph.nodes[i];
+        // Validarea de shape (nu oprește inspect-ul; raportează).
+        if let Err(e) = shapes::check_node(&graph, node) {
+            println!("  ! {e}");
+        }
+        let sig = reg.node_sig_string(&graph, node);
+        match reg.find(&graph, node) {
+            Some(t) => {
+                let st = match t.status {
+                    Status::Ready => "ready",
+                    Status::Stub => "stub",
+                };
+                println!(
+                    "  {} [{}]  {}  -> {} ({st})",
+                    node.name, node.op_type, sig, t.module
+                );
+            }
+            None => {
+                missing += 1;
+                println!("  {} [{}]  {}  -> MISSING", node.name, node.op_type, sig);
+            }
+        }
+    }
+
+    // Rezumat memorii.
+    let (mut ram, mut rom) = (0usize, 0usize);
+    for t in graph.tensors.values() {
+        match t.kind {
+            TensorKind::Initializer => rom += 1,
+            _ => ram += 1,
+        }
+    }
+    println!("memorii: {ram} RAM, {rom} ROM");
+    if missing > 0 {
+        println!("{missing} nod(uri) fără template");
+    }
+    Ok(())
+}
+
+fn templates_list(templates: &std::path::Path) -> Result<()> {
+    let reg = Registry::load(templates)?;
+    let mut any = false;
+    for t in reg.all() {
+        any = true;
+        let st = match t.status {
+            Status::Ready => "ready",
+            Status::Stub => "stub",
+        };
+        println!(
+            "{:16} {:20} class={:?} status={} opset={:?}",
+            t.op, t.sig, t.class, st, t.opset
+        );
+    }
+    if !any {
+        println!("(niciun template în {templates:?})");
+    }
+    Ok(())
+}

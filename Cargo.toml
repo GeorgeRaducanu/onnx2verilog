@@ -9,6 +9,7 @@ description = "Faithful op-by-op transcription of ONNX graphs to Verilog-2001"
 thiserror = "2"
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
+toml = "0.8"
 
 [lib]
 name = "onnx2verilog"
