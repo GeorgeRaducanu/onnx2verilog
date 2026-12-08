@@ -68,9 +68,17 @@ def gen_random(rng, enum, shape, n):
             cases.append(rng.integers(0, 2, size=numel).astype(bool).reshape(shape))
     elif name.startswith(("i", "u")):
         lo, hi = int_limits(enum)
+        nd = np_dtype(enum)
+        bits = DTYPE_INFO[enum][1]
         for _ in range(n):
-            vals = rng.integers(lo, hi, size=numel, endpoint=True)
-            cases.append(vals.astype(np_dtype(enum)).reshape(shape))
+            if bits >= 64:
+                # rng.integers nu acoperă tot domeniul pe 64b; generăm biți bruți.
+                raw = rng.integers(0, 256, size=numel * 8, dtype=np.uint8)
+                u = raw.view(np.uint64)[:numel]
+                cases.append(u.astype(nd).reshape(shape))
+            else:
+                vals = rng.integers(lo, hi, size=numel, endpoint=True)
+                cases.append(vals.astype(nd).reshape(shape))
     else:
         for _ in range(n):
             u = rng.uniform(-4.0, 4.0, size=numel)

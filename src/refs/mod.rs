@@ -66,12 +66,33 @@ pub fn run_graph(
             .outputs
             .first()
             .ok_or_else(|| Error::Graph(format!("nodul {:?} nu are ieșire", node.name)))?;
+
+        // Operatori de formă: alias = copiază octeții intrării de date la ieșire.
+        if crate::shape_ops::is_shape_op(&node.op_type) {
+            let di = crate::shape_ops::data_input_index(&node.op_type);
+            let data_in = node
+                .inputs
+                .get(di)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    Error::Graph(format!(
+                        "operatorul de formă {:?} fără intrare de date",
+                        node.name
+                    ))
+                })?;
+            let raw = values
+                .get(data_in)
+                .cloned()
+                .ok_or_else(|| Error::Graph(format!("valoare lipsă pentru {data_in:?}")))?;
+            values.insert(out_name.clone(), raw);
+            continue;
+        }
+
         let out_t = graph
             .tensors
             .get(out_name)
             .ok_or_else(|| Error::Graph(format!("tensor de ieșire necunoscut {out_name:?}")))?;
 
-        // Operatori de formă: alias (în M0 nu apar, dar lăsăm cârligul explicit).
         let mut ins = Vec::new();
         for in_name in node.inputs.iter().filter(|s| !s.is_empty()) {
             let t = graph

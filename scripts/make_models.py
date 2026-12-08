@@ -51,9 +51,46 @@ def m0_add_relu():
     return _finish(graph, "m0_add_relu")
 
 
+def _identity_chain(name, onnx_dtype, shape, length=3):
+    """X -> Identity -> ... -> Y, pentru testarea transportului unui dtype."""
+    x = helper.make_tensor_value_info("X", onnx_dtype, shape)
+    y = helper.make_tensor_value_info("Y", onnx_dtype, shape)
+    nodes = []
+    prev = "X"
+    for i in range(length):
+        out = "Y" if i == length - 1 else f"t{i}"
+        nodes.append(helper.make_node("Identity", [prev], [out], name=f"id{i}"))
+        prev = out
+    graph = helper.make_graph(nodes, name, [x], [y])
+    return _finish(graph, name)
+
+
+def _make_identity(dtype_name):
+    import onnx as _onnx
+    enum = {
+        "f32": TensorProto.FLOAT,
+        "f64": TensorProto.DOUBLE,
+        "f16": TensorProto.FLOAT16,
+        "bf16": TensorProto.BFLOAT16,
+        "i8": TensorProto.INT8,
+        "u8": TensorProto.UINT8,
+        "i16": TensorProto.INT16,
+        "u16": TensorProto.UINT16,
+        "i32": TensorProto.INT32,
+        "u32": TensorProto.UINT32,
+        "i64": TensorProto.INT64,
+        "u64": TensorProto.UINT64,
+        "bool": TensorProto.BOOL,
+    }[dtype_name]
+    _ = _onnx
+    return lambda: _identity_chain(f"m1_identity_{dtype_name}", enum, [1, 8])
+
+
 MODELS = {
     "m0_add_relu": m0_add_relu,
 }
+for _dt in ["f32", "f64", "f16", "bf16", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bool"]:
+    MODELS[f"m1_identity_{_dt}"] = _make_identity(_dt)
 
 
 def main():

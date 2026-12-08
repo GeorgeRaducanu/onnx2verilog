@@ -8,6 +8,7 @@ use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::hexio;
 use crate::ir::{Graph, Node, TensorKind};
+use crate::memplan::MemPlan;
 use crate::refs;
 use crate::registry::Registry;
 use crate::shapes;
@@ -75,27 +76,6 @@ fn sanitize(s: &str) -> String {
         .collect()
 }
 
-/// Informație de port: câte citiri simultane are nevoie fiecare tensor.
-fn read_port_counts(graph: &Graph) -> HashMap<String, usize> {
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    for node in &graph.nodes {
-        // Câte intrări ale ACESTUI nod citesc fiecare tensor (cazul x*x).
-        let mut local: HashMap<&str, usize> = HashMap::new();
-        for inp in node.inputs.iter().filter(|s| !s.is_empty()) {
-            *local.entry(inp.as_str()).or_insert(0) += 1;
-        }
-        for (name, c) in local {
-            let e = counts.entry(name.to_string()).or_insert(1);
-            *e = (*e).max(c);
-        }
-    }
-    // Fiecare tensor are cel puțin 1 port de citire.
-    for t in graph.tensors.keys() {
-        counts.entry(t.clone()).or_insert(1);
-    }
-    counts
-}
-
 /// Rezultatul compilării: fișierele scrise + raport.
 #[derive(Debug)]
 pub struct CompileReport {
@@ -118,9 +98,11 @@ pub fn compile(
         shapes::check_node(graph, n)?;
     }
 
-    // Verifică faptul că fiecare nod are template ready.
-    let order = graph.topo_order()?;
-    for &i in &order {
+    // Planul de memorie: aliasuri, tensori canonici, porturi, noduri de calcul.
+    let plan = MemPlan::build(graph)?;
+
+    // Verifică faptul că fiecare nod DE CALCUL are template ready.
+    for &i in &plan.compute_order {
         let node = &graph.nodes[i];
         let t = registry
             .find(graph, node)
@@ -142,7 +124,7 @@ pub fn compile(
 
     // 1. Copiază template-urile op.v folosite (deduplicat după modul).
     let mut copied_modules: HashMap<String, ()> = HashMap::new();
-    for &i in &order {
+    for &i in &plan.compute_order {
         let node = &graph.nodes[i];
         let t = registry.find(graph, node).expect("verificat mai sus");
         if copied_modules.contains_key(&t.module) {
@@ -173,11 +155,14 @@ pub fn compile(
         }
     }
 
-    // 2. Memorii per tensor.
-    let read_ports = read_port_counts(graph);
-    for (name, t) in &graph.tensors {
+    // 2. Memorii per tensor CANONIC (aliasurile nu primesc memorie).
+    for name in &plan.canonical {
+        let t = graph
+            .tensors
+            .get(name)
+            .ok_or_else(|| Error::Graph(format!("tensor canonic necunoscut {name:?}")))?;
         let is_rom = t.kind == TensorKind::Initializer;
-        let nrd = *read_ports.get(name).unwrap_or(&1);
+        let nrd = plan.nrd(name);
         let hexfile = if is_rom {
             Some(format!("{}.hex", mem_name(name)))
         } else {
@@ -202,7 +187,7 @@ pub fn compile(
     }
 
     // 3. Top module.
-    let top = emit_top(graph, registry, &order)?;
+    let top = emit_top(graph, registry, &plan)?;
     std::fs::write(out_dir.join("onnx_top.v"), top)?;
     files.push("onnx_top.v".into());
 
@@ -285,7 +270,7 @@ fn emit_memory(
 }
 
 /// Emite modulul top: memorii instanțiate, sequencer, mux-uri, protocol I/O.
-fn emit_top(graph: &Graph, registry: &Registry, order: &[usize]) -> Result<String> {
+fn emit_top(graph: &Graph, registry: &Registry, plan: &MemPlan) -> Result<String> {
     let mut s = String::new();
     s.push_str("// onnx_top — graf transcris op-cu-op (plan §6). Verilog-2001.\n");
     s.push_str("// Generator onnx2verilog v0.1.\n");
@@ -309,27 +294,22 @@ fn emit_top(graph: &Graph, registry: &Registry, order: &[usize]) -> Result<Strin
     s.push_str("    output wire busy\n");
     s.push_str(");\n\n");
 
-    emit_top_body(&mut s, graph, registry, order)?;
+    emit_top_body(&mut s, graph, registry, plan)?;
 
     s.push_str("endmodule\n");
     Ok(s)
 }
 
-fn emit_top_body(
-    s: &mut String,
-    graph: &Graph,
-    registry: &Registry,
-    order: &[usize],
-) -> Result<()> {
-    let read_ports = read_port_counts(graph);
-    let n_nodes = order.len();
+fn emit_top_body(s: &mut String, graph: &Graph, registry: &Registry, plan: &MemPlan) -> Result<()> {
+    let n_nodes = plan.compute_order.len();
 
-    // Semnale de memorie per tensor: wires de citire (per port) și scriere.
+    // Semnale de memorie per tensor CANONIC.
     s.push_str("    // --- Semnale de memorie ---\n");
-    for (name, t) in &graph.tensors {
+    for name in &plan.canonical {
+        let t = &graph.tensors[name];
         let w = t.dtype.bits();
         let aw = addr_width(t.numel());
-        let nrd = *read_ports.get(name).unwrap_or(&1);
+        let nrd = plan.nrd(name);
         let m = sanitize(name);
         for p in 0..nrd {
             s.push_str(&format!("    wire [{}:0] {m}_rd{p}_addr;\n", aw - 1));
@@ -343,11 +323,12 @@ fn emit_top_body(
     }
     s.push('\n');
 
-    // Instanțiază memoriile.
+    // Instanțiază memoriile canonice.
     s.push_str("    // --- Memorii ---\n");
-    for (name, t) in &graph.tensors {
+    for name in &plan.canonical {
+        let t = &graph.tensors[name];
         let m = sanitize(name);
-        let nrd = *read_ports.get(name).unwrap_or(&1);
+        let nrd = plan.nrd(name);
         s.push_str(&format!("    {} {}_inst (\n", mem_module(name), m));
         s.push_str("        .clk(clk),\n");
         for p in 0..nrd {
@@ -359,7 +340,6 @@ fn emit_top_body(
             s.push_str(&format!("        .wr_data({m}_wr_data),\n"));
             s.push_str(&format!("        .wr_en({m}_wr_en)\n"));
         } else {
-            // scoate virgula finală de pe ultima linie rd
             let t2 = s.trim_end().trim_end_matches(',').to_string();
             *s = t2;
             s.push('\n');
@@ -368,14 +348,9 @@ fn emit_top_body(
     }
     s.push('\n');
 
-    // Sequencer FSM: stări 0..=n_nodes (plus încărcare intrări și emitere ieșiri).
-    // State encoding:
-    //   LOAD      : citește intrările prin protocolul I/O
-    //   RUN_k     : start nod k, așteaptă done
-    //   EMIT      : emite ieșirile
-    //   FIN       : busy=0
+    // Sequencer FSM: LOAD, RUN_0..RUN_{n-1}, EMIT, FIN (noduri de calcul).
     s.push_str("    // --- Sequencer ---\n");
-    let total_states = 3 + n_nodes; // LOAD, RUN_0..RUN_{n-1}, EMIT, FIN
+    let total_states = 3 + n_nodes;
     let sw = addr_width(total_states);
     s.push_str(&format!("    reg [{}:0] seq_state;\n", sw - 1));
     s.push_str(&format!("    localparam ST_LOAD = {sw}'d0;\n"));
@@ -392,33 +367,25 @@ fn emit_top_body(
     ));
     s.push_str("    assign busy = (seq_state != ST_FIN);\n\n");
 
-    // start/done per nod.
     for k in 0..n_nodes {
         s.push_str(&format!("    reg  start_{k};\n"));
         s.push_str(&format!("    wire done_{k};\n"));
     }
     s.push('\n');
 
-    // Instanțiază operatorii.
+    // Instanțiază operatorii (doar nodurile de calcul).
     s.push_str("    // --- Operatori ---\n");
-    for (k, &ni) in order.iter().enumerate() {
+    for (k, &ni) in plan.compute_order.iter().enumerate() {
         let node = &graph.nodes[ni];
         let t = registry.find(graph, node).expect("template verificat");
-        emit_op_instance(s, graph, node, t, k)?;
+        emit_op_instance(s, graph, plan, node, t, k)?;
     }
     s.push('\n');
 
-    // --- Protocol de intrare (LOAD) ---
-    emit_input_load(s, graph)?;
-
-    // --- Mux-uri porturi de citire și scriere, după nodul activ ---
-    emit_port_muxes(s, graph, registry, order)?;
-
-    // --- Protocol de ieșire (EMIT) ---
-    emit_output_emit(s, graph)?;
-
-    // --- FSM principal ---
-    emit_fsm(s, graph, order)?;
+    emit_input_load(s, graph, plan)?;
+    emit_port_muxes(s, graph, plan)?;
+    emit_output_emit(s, graph, plan)?;
+    emit_fsm(s, graph, plan)?;
 
     Ok(())
 }
@@ -427,10 +394,12 @@ fn emit_top_body(
 fn emit_op_instance(
     s: &mut String,
     graph: &Graph,
+    plan: &MemPlan,
     node: &Node,
     t: &crate::registry::Template,
     k: usize,
 ) -> Result<()> {
+    let _ = plan;
     let out_name = &node.outputs[0];
     let out_t = &graph.tensors[out_name];
     let ins: Vec<&String> = node.inputs.iter().filter(|x| !x.is_empty()).collect();

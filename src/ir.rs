@@ -166,6 +166,100 @@ impl Graph {
         }
         Ok(order)
     }
+
+    /// Rezolvă aliasurile operatorilor de formă (plan §6).
+    ///
+    /// Întoarce o mapare `tensor -> tensor canonic` (memoria care-l stochează).
+    /// Un operator de formă face din ieșirea lui un alias al intrării de date.
+    /// Validează că intrările „shape" ale `Reshape`/`Squeeze`/`Unsqueeze` sunt
+    /// inițializeri/Constant (altfel eroare).
+    pub fn resolve_aliases(&self) -> Result<AliasMap> {
+        let mut parent: HashMap<String, String> = HashMap::new();
+
+        for node in &self.nodes {
+            if !crate::shape_ops::is_shape_op(&node.op_type) {
+                continue;
+            }
+            let di = crate::shape_ops::data_input_index(&node.op_type);
+            let data_in = node
+                .inputs
+                .get(di)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    Error::Graph(format!(
+                        "operatorul de formă {:?} ({}) nu are intrare de date",
+                        node.name, node.op_type
+                    ))
+                })?;
+            let out = node
+                .outputs
+                .first()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    Error::Graph(format!("operatorul de formă {:?} nu are ieșire", node.name))
+                })?;
+
+            // Intrările „shape" (celelalte) trebuie să fie inițializeri.
+            for (i, inp) in node.inputs.iter().enumerate() {
+                if i == di || inp.is_empty() {
+                    continue;
+                }
+                if !self.initializers.contains_key(inp) {
+                    return Err(Error::Graph(format!(
+                        "operatorul de formă {:?} ({}): intrarea de shape {inp:?} trebuie să fie inițializer sau Constant",
+                        node.name, node.op_type
+                    )));
+                }
+            }
+
+            parent.insert(out.clone(), data_in.clone());
+        }
+
+        // Rezolvă lanțurile de aliasuri la rădăcina canonică (compresie).
+        let canonical = |mut name: String, parent: &HashMap<String, String>| -> String {
+            let mut seen = HashSet::new();
+            while let Some(p) = parent.get(&name) {
+                if !seen.insert(name.clone()) {
+                    break; // protecție la cicluri (nu ar trebui să apară)
+                }
+                name = p.clone();
+            }
+            name
+        };
+
+        let mut map = HashMap::new();
+        for t in self.tensors.keys() {
+            map.insert(t.clone(), canonical(t.clone(), &parent));
+        }
+        Ok(AliasMap { map })
+    }
+
+    /// Nodurile de calcul (non-shape) în ordine topologică.
+    pub fn compute_nodes(&self, order: &[usize]) -> Vec<usize> {
+        order
+            .iter()
+            .copied()
+            .filter(|&i| !crate::shape_ops::is_shape_op(&self.nodes[i].op_type))
+            .collect()
+    }
+}
+
+/// Maparea aliasurilor: fiecare tensor -> tensorul canonic care-l stochează.
+#[derive(Debug, Clone)]
+pub struct AliasMap {
+    map: HashMap<String, String>,
+}
+
+impl AliasMap {
+    /// Tensorul canonic (memoria de fapt) pentru un nume de tensor.
+    pub fn canonical<'a>(&'a self, name: &'a str) -> &'a str {
+        self.map.get(name).map(|s| s.as_str()).unwrap_or(name)
+    }
+
+    /// Dacă tensorul e doar un alias (nu are memorie proprie).
+    pub fn is_alias(&self, name: &str) -> bool {
+        self.canonical(name) != name
+    }
 }
 
 #[cfg(test)]

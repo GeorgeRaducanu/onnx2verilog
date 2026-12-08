@@ -6,26 +6,26 @@
 //   - scrierea vectorilor și a testbench-ului
 
 /// Pentru un nod, atribuie fiecărei intrări un index de port de citire în memoria
-/// tensorului citit. Citirile repetate ale aceluiași tensor (x*x) primesc porturi
-/// distincte (0,1,...). Întoarce, per intrare (în ordinea intrărilor non-vide),
-/// (nume_tensor, index_port).
-fn node_read_ports(node: &Node) -> Vec<(String, usize)> {
-    let mut used: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+/// tensorului CANONIC citit. Citirile repetate ale aceluiași tensor canonic
+/// (x*x) primesc porturi distincte (0,1,...). Întoarce, per intrare non-vidă,
+/// (nume_canonic, index_port).
+fn node_read_ports(node: &Node, plan: &MemPlan) -> Vec<(String, usize)> {
+    let mut used: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut out = Vec::new();
     for inp in node.inputs.iter().filter(|s| !s.is_empty()) {
-        let p = used.entry(inp.as_str()).or_insert(0);
-        out.push((inp.clone(), *p));
+        let canon = plan.alias.canonical(inp).to_string();
+        let p = used.entry(canon.clone()).or_insert(0);
+        out.push((canon, *p));
         *p += 1;
     }
     out
 }
 
 /// Protocol de intrare: încarcă fiecare intrare de graf element cu element prin
-/// in{k}_valid/data/ready, scriind în memoria RAM a tensorului.
-fn emit_input_load(s: &mut String, graph: &Graph) -> Result<()> {
+/// in{k}_valid/data/ready, scriind în memoria RAM canonică a tensorului.
+fn emit_input_load(s: &mut String, graph: &Graph, plan: &MemPlan) -> Result<()> {
+    let _ = plan;
     s.push_str("    // --- Încărcare intrări (LOAD) ---\n");
-    // Contor global de poziție în timpul LOAD (un element pe ciclu, pe rând).
-    // Pentru simplitate: încărcăm intrările secvențial, intrarea 0 întâi.
     let max_numel = graph
         .inputs
         .iter()
@@ -35,67 +35,53 @@ fn emit_input_load(s: &mut String, graph: &Graph) -> Result<()> {
     let total_in: usize = graph.inputs.iter().map(|n| graph.tensors[n].numel()).sum();
     let cw = addr_width(total_in.max(max_numel) + 1);
     s.push_str(&format!("    reg [{}:0] load_cnt;\n", cw.max(1) - 1));
-    // in_ready: gata să primească în starea LOAD.
     for (k, _) in graph.inputs.iter().enumerate() {
         s.push_str(&format!(
             "    assign in{k}_ready = (seq_state == ST_LOAD) && (load_phase == {k});\n"
         ));
     }
-    // load_phase: care intrare se încarcă acum.
     let pw = addr_width(graph.inputs.len().max(1) + 1);
     s.push_str(&format!("    reg [{}:0] load_phase;\n", pw.max(1) - 1));
     s.push('\n');
     Ok(())
 }
 
-/// Mux-urile porturilor de citire ale memoriilor + scrierea, după nodul activ.
-fn emit_port_muxes(
-    s: &mut String,
-    graph: &Graph,
-    registry: &Registry,
-    order: &[usize],
-) -> Result<()> {
-    let _ = registry;
+/// Mux-urile porturilor de citire ale memoriilor canonice + scrierea.
+fn emit_port_muxes(s: &mut String, graph: &Graph, plan: &MemPlan) -> Result<()> {
     s.push_str("    // --- Mux citire: fiecare port de memorie <- op-ul activ ---\n");
 
-    let read_ports = read_port_counts(graph);
-
-    // Pentru fiecare (tensor, port), lista de (op_index_in_order, input_index).
     use std::collections::HashMap as Map;
+    // Pentru fiecare (tensor_canonic, port), lista de (op_index, input_index).
     let mut drivers: Map<(String, usize), Vec<(usize, usize)>> = Map::new();
-    for (k, &ni) in order.iter().enumerate() {
+    for (k, &ni) in plan.compute_order.iter().enumerate() {
         let node = &graph.nodes[ni];
-        let rp = node_read_ports(node);
-        for (ii, (tensor, port)) in rp.iter().enumerate() {
+        let rp = node_read_ports(node, plan);
+        for (ii, (canon, port)) in rp.iter().enumerate() {
             drivers
-                .entry((tensor.clone(), *port))
+                .entry((canon.clone(), *port))
                 .or_default()
                 .push((k, ii));
         }
     }
 
-    // Adresa fiecărui port de citire: mux după start/activ. Folosim seq_state.
-    // Pentru tensorii de ieșire, portul rd0 e folosit și în EMIT (emit_idx).
-    let out_set: std::collections::HashSet<&str> =
-        graph.outputs.iter().map(|s| s.as_str()).collect();
+    // Faza EMIT pentru fiecare ieșire, pe memoria canonică a ieșirii.
     let out_phase: Map<&str, usize> = graph
         .outputs
         .iter()
         .enumerate()
-        .map(|(i, n)| (n.as_str(), i))
+        .map(|(i, n)| (plan.alias.canonical(n), i))
         .collect();
-    for name in graph.tensors.keys() {
+
+    for name in &plan.canonical {
         let m = sanitize(name);
-        let nrd = *read_ports.get(name).unwrap_or(&1);
+        let nrd = plan.nrd(name);
         for p in 0..nrd {
             let key = (name.clone(), p);
             let empty = Vec::new();
             let drv = drivers.get(&key).unwrap_or(&empty);
             s.push_str(&format!("    assign {m}_rd{p}_addr =\n"));
-            // Termen EMIT pentru portul rd0 al tensorilor de ieșire.
             if p == 0 {
                 if let Some(&ph) = out_phase.get(name.as_str()) {
-                    let _ = out_set;
                     s.push_str(&format!(
                         "        (seq_state == ST_EMIT && emit_phase == {ph}) ? emit_idx[{}:0] :\n",
                         addr_width(graph.tensors[name].numel()).max(1) - 1
@@ -108,7 +94,6 @@ fn emit_port_muxes(
                 ));
             }
             s.push_str("        0;\n");
-            // rdata înapoi la operatori.
             for (k, ii) in drv {
                 s.push_str(&format!("    assign op{k}_in{ii}_rdata = {m}_rd{p}_data;\n"));
             }
@@ -116,23 +101,22 @@ fn emit_port_muxes(
     }
     s.push('\n');
 
-    // Scrierea: fiecare memorie RAM intermediară/ieșire e scrisă de un singur op
-    // (producătorul ieșirii). Mux combinat + registru.
+    // Scrierea: producătorul fiecărui tensor canonic (un nod de calcul).
     s.push_str("    // --- Scriere: producătorul fiecărui tensor ---\n");
-    // tensor -> (op_index_in_order)
     let mut producer: Map<String, usize> = Map::new();
-    for (k, &ni) in order.iter().enumerate() {
+    for (k, &ni) in plan.compute_order.iter().enumerate() {
         let node = &graph.nodes[ni];
         if let Some(out) = node.outputs.first() {
             if !out.is_empty() {
-                producer.insert(out.clone(), k);
+                // Memoria scrisă e cea canonică a ieșirii nodului.
+                producer.insert(plan.alias.canonical(out).to_string(), k);
             }
         }
     }
 
     s.push_str("    always @(*) begin\n");
-    // default-uri (fără latch-uri)
-    for (name, t) in &graph.tensors {
+    for name in &plan.canonical {
+        let t = &graph.tensors[name];
         if t.kind == TensorKind::Initializer {
             continue;
         }
@@ -141,20 +125,21 @@ fn emit_port_muxes(
         s.push_str(&format!("        {m}_wr_addr = 0;\n"));
         s.push_str(&format!("        {m}_wr_data = 0;\n"));
     }
-    // intrările de graf: scrise în LOAD din in{k}_data
+    // intrările de graf: scrise în LOAD în memoria canonică a intrării
     for (k, name) in graph.inputs.iter().enumerate() {
-        let m = sanitize(name);
+        let canon = plan.alias.canonical(name);
+        let m = sanitize(canon);
         s.push_str(&format!(
             "        if (seq_state == ST_LOAD && load_phase == {k} && in{k}_valid) begin\n"
         ));
         s.push_str(&format!("            {m}_wr_en = 1'b1;\n"));
         s.push_str(&format!("            {m}_wr_addr = load_cnt[{}:0];\n", {
-            addr_width(graph.tensors[name].numel()).max(1) - 1
+            addr_width(graph.tensors[canon].numel()).max(1) - 1
         }));
         s.push_str(&format!("            {m}_wr_data = in{k}_data;\n"));
         s.push_str("        end\n");
     }
-    // ieșirile nodurilor: scrise de op în timpul RUN
+    // ieșirile nodurilor: scrise de op în timpul RUN, în memoria canonică
     for (name, kop) in &producer {
         let m = sanitize(name);
         s.push_str(&format!("        if (seq_state == ST_RUN_{kop}) begin\n"));
@@ -167,8 +152,9 @@ fn emit_port_muxes(
     Ok(())
 }
 
-/// Protocol de ieșire: emite fiecare ieșire de graf element cu element.
-fn emit_output_emit(s: &mut String, graph: &Graph) -> Result<()> {
+/// Protocol de ieșire: emite fiecare ieșire de graf element cu element, din
+/// memoria canonică a tensorului de ieșire.
+fn emit_output_emit(s: &mut String, graph: &Graph, plan: &MemPlan) -> Result<()> {
     s.push_str("    // --- Emitere ieșiri (EMIT) ---\n");
     let max_out = graph
         .outputs
@@ -181,10 +167,9 @@ fn emit_output_emit(s: &mut String, graph: &Graph) -> Result<()> {
     let pw = addr_width(graph.outputs.len().max(1) + 1).max(1);
     s.push_str(&format!("    reg [{}:0] emit_phase;\n", pw - 1));
 
-    // Citirea pentru emitere folosește portul rd0 al memoriei ieșirii.
-    // out{k}_data = mem rd0_data al ieșirii k (valid un ciclu după adresă).
     for (k, name) in graph.outputs.iter().enumerate() {
-        let m = sanitize(name);
+        let canon = plan.alias.canonical(name);
+        let m = sanitize(canon);
         let numel = graph.tensors[name].numel();
         s.push_str(&format!(
             "    assign out{k}_valid = (seq_state == ST_EMIT) && (emit_phase == {k}) && emit_rd_valid;\n"
@@ -195,7 +180,6 @@ fn emit_output_emit(s: &mut String, graph: &Graph) -> Result<()> {
             numel
         ));
     }
-    // emit_idx: elementul citit; emit_rd_valid: rdata valid (un ciclu după adresă).
     let miw = addr_width(max_out + 1).max(1);
     s.push_str(&format!("    reg [{}:0] emit_idx;\n", miw - 1));
     s.push_str("    reg emit_rd_valid;\n");
@@ -204,8 +188,8 @@ fn emit_output_emit(s: &mut String, graph: &Graph) -> Result<()> {
 }
 
 /// FSM-ul principal: LOAD -> RUN_0..RUN_{n-1} -> EMIT -> FIN.
-fn emit_fsm(s: &mut String, graph: &Graph, order: &[usize]) -> Result<()> {
-    let n = order.len();
+fn emit_fsm(s: &mut String, graph: &Graph, plan: &MemPlan) -> Result<()> {
+    let n = plan.compute_order.len();
     s.push_str("    // --- FSM principal ---\n");
     s.push('\n');
 
@@ -320,19 +304,8 @@ fn emit_fsm(s: &mut String, graph: &Graph, order: &[usize]) -> Result<()> {
     s.push_str("        end\n");
     s.push_str("    end\n\n");
 
-    // Conectează rd0_addr al ieșirilor la emit_addr în EMIT (prioritate peste mux).
-    // Suprascriem rd0_addr al tensorilor de ieșire: facem un wrapper.
-    // Pentru simplitate, în emit_port_muxes rd0_addr e deja un mux pe RUN; aici
-    // adăugăm termenul EMIT pentru memoriile de ieșire printr-un assign separat
-    // NU e posibil (un singur driver). În schimb, am inclus EMIT direct în mux:
-    // vezi patch_output_read_addr.
-    patch_output_read_addr(s, graph, order);
-
     Ok(())
 }
-
-/// Nu mai e nevoie: adresa de citire în EMIT se tratează în mux (vezi notă).
-fn patch_output_read_addr(_s: &mut String, _graph: &Graph, _order: &[usize]) {}
 
 /// Scrie vec_in.hex, vec_ref.hex, vec_exp.hex din vectori (plan §8).
 fn write_vectors(
