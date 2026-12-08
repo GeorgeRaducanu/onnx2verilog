@@ -2,6 +2,7 @@
 //!
 //! Vezi `docs/SPEC.md` pentru deciziile blocate.
 
+pub mod check;
 pub mod dtype;
 pub mod emit_verilog;
 pub mod error;

@@ -97,6 +97,7 @@ fn read_port_counts(graph: &Graph) -> HashMap<String, usize> {
 }
 
 /// Rezultatul compilării: fișierele scrise + raport.
+#[derive(Debug)]
 pub struct CompileReport {
     pub files: Vec<String>,
     pub cycles_note: String,

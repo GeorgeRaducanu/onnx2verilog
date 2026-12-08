@@ -48,6 +48,11 @@ enum Cmd {
         #[arg(long)]
         vectors: Option<PathBuf>,
     },
+    /// Verifică rezultatele: RTL vs ref (exact) și ref vs oracol (per clasă).
+    Check {
+        #[arg(long, default_value = "out")]
+        out_dir: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -72,6 +77,36 @@ fn main() -> Result<()> {
             templates,
             vectors,
         } => compile(&model, &out_dir, &templates, vectors.as_deref()),
+        Cmd::Check { out_dir } => check(&out_dir),
+    }
+}
+
+fn check(out_dir: &std::path::Path) -> Result<()> {
+    let (rtl_vs_ref, ref_vs_exp) = onnx2verilog::check::check_dir(out_dir)?;
+    if rtl_vs_ref.ok() {
+        println!("PASS rtl==ref {}/{}", rtl_vs_ref.total, rtl_vs_ref.total);
+    } else {
+        println!(
+            "FAIL rtl==ref {}/{} (primul caz: {:?})",
+            rtl_vs_ref.total - rtl_vs_ref.mismatches,
+            rtl_vs_ref.total,
+            rtl_vs_ref.first_diff
+        );
+    }
+    if ref_vs_exp.ok() {
+        println!("PASS ref==oracle {}/{}", ref_vs_exp.total, ref_vs_exp.total);
+    } else {
+        println!(
+            "FAIL ref==oracle {}/{} (primul caz: {:?})",
+            ref_vs_exp.total - ref_vs_exp.mismatches,
+            ref_vs_exp.total,
+            ref_vs_exp.first_diff
+        );
+    }
+    if rtl_vs_ref.ok() && ref_vs_exp.ok() {
+        Ok(())
+    } else {
+        anyhow::bail!("verificare eșuată")
     }
 }
 

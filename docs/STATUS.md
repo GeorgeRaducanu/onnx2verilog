@@ -6,12 +6,14 @@ Starea template-urilor și a milestone-urilor. `ready` / `stub` / cunoscut-defec
 
 | Milestone | Stare |
 |---|---|
-| M0a (Python + docs) | în lucru |
+| M0 (schelet cap-coadă) | ready — GATE m0 PASS |
 
 ## Template-uri
 
 | Op | sig | status | clasă | notă |
 |---|---|---|---|---|
+| Add | i32,i32->i32 | ready | E | wrap complement 2, broadcast prin strides |
+| Relu | i32->i32 | ready | E | max(x,0) pe i32 |
 
 ## Cunoscut-defect / dezactivat
 
