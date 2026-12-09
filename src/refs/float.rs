@@ -86,13 +86,16 @@ pub fn binary(
     })
 }
 
-/// Max după semantica ONNX: NaN propagat; pentru valori egale (±0) întoarce
-/// cea mai mare reprezentare (+0 > -0, ca ORT).
+/// Max după semantica maxNum IEEE (ordinea nu contează): NaN propagat (=> NaN
+/// canonic); pentru ±0 întoarce +0 (bitul de semn 0). Aceasta e autoritatea
+/// pentru RTL (nucleul o2v_fp_binary reproduce exact același comportament);
+/// comparația ref vs oracol tratează ±0==±0, deci diferența de semn ±0 față de
+/// comparațiile simple ale ORT nu contează la verificare.
 fn fmax(a: f32, b: f32) -> f32 {
     if a.is_nan() || b.is_nan() {
         return f32::from_bits(F32_CANON_NAN);
     }
-    // f32::max tratează +0/-0 corect (max(-0,+0)=+0).
+    // f32::max = maxNum IEEE: max(-0,+0)=+0, independent de ordine.
     a.max(b)
 }
 
@@ -566,8 +569,37 @@ mod tests {
     }
 
     #[test]
+    fn matmul_rounding_pinned() {
+        // Pin pe rotunjirea și ordinea de acumulare: produs scalar
+        // [a, 1] · [a, -1]^T cu a = 1 + 2^-12, acumulat secvențial fără FMA.
+        // acc = round(round(0 + round(a*a)) + round(1*(-1))) = 0x3a800800.
+        // Orice schimbare a ordinii/rotunjirii (ex. introducerea unui FMA sau
+        // acumulare în altă ordine) schimbă acest bit-pattern.
+        let a_val = f32::from_bits(0x3f801000); // 1 + 2^-12
+        let a = b(&[a_val, 1.0]);
+        let bb = b(&[a_val, -1.0]);
+        let out = matmul(
+            DType::F32,
+            &[1, 1],
+            &[
+                RefInput {
+                    dtype: DType::F32,
+                    shape: &[1, 2],
+                    raw: &a,
+                },
+                RefInput {
+                    dtype: DType::F32,
+                    shape: &[2, 1],
+                    raw: &bb,
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(u(&out.raw)[0], 0x3a800800);
+    }
+
+    #[test]
     fn matmul_no_fma_order() {
-        // [1,3] x [3,1]: acumulare secvențială.
         let a = b(&[1.0, 2.0, 3.0]);
         let bb = b(&[4.0, 5.0, 6.0]);
         let out = matmul(

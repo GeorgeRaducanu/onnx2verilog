@@ -4,9 +4,9 @@
 // Parametrizat EXP/MAN (f32 = 8/23) și operație OP:
 //   OP: 0=Add, 1=Sub, 2=Mul, 3=Max, 4=Min
 // Add/Sub/Mul folosesc nucleele IEEE-754 o2v_fp_add / o2v_fp_mul (RNE, subnormale,
-// ±inf, NaN canonic). Sub = Add cu semnul lui b inversat. Max/Min după semantica
-// ONNX: orice NaN => NaN canonic; altfel comparație de ordine (−0 < +0 pentru Max
-// întoarce +0, egal cu ORT / numpy maximum/minimum).
+// ±inf, NaN canonic). Sub = Add cu semnul lui b inversat. Max/Min reproduc exact
+// semantica maxNum/minNum a `ref`-ului (Rust f32::max/min, independentă de ordine):
+// orice NaN => NaN canonic; Max(-0,+0) => +0, Min(-0,+0) => -0.
 //
 // Broadcast prin strides pe 4 axe (0 pe axa de broadcast). Interfața standard §6.
 
@@ -78,9 +78,9 @@ module o2v_fp_binary #(
     reg a_lt_b;
     always @(*) begin
         if (a_is_zero && b_is_zero) begin
-            // -0 < +0 numeric fals (egale), dar pentru ordine Max/Min: tratăm
-            // după semn ca să reproducem numpy (maximum(-0,+0)=+0).
-            a_lt_b = (sa && !sb); // -0 considerat mai mic ca +0
+            // ±0: maxNum(-0,+0)=+0, minNum(-0,+0)=-0 (ca Rust f32::max/min).
+            // Tratăm -0 ca fiind „mai mic" decât +0, independent de ordine.
+            a_lt_b = (sa && !sb);
         end else if (sa != sb) begin
             a_lt_b = sa; // a negativ => a mai mic
         end else if (!sa) begin

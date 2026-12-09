@@ -45,6 +45,14 @@ lanțuri `Identity`.
 - **Cast float->int:** `ref` și RTL folosesc saturare + trunchiere spre zero
   (semantica Rust `as`). ORT folosește `static_cast` C++ (UB în afara
   domeniului). Pentru a păstra ref==oracol, `m2_cast_f32` restrânge intrările la
-  `--frange 1e6` (reprezentabile ca i32/i64). NaN->0 în ambele.
+  `--frange 1e6` (reprezentabile ca i32/i64). NaN->0 în ambele. Căile de
+  saturare / NaN->0 ale cast-ului (care NU pot coincide cu ORT) sunt verificate
+  ref==RTL prin harness-ul `fp_verify/` (f2i/i2f, 32/64b, incl. inf/NaN/extreme),
+  nu prin oracol — intenționat, fiindcă oracolul e UB acolo.
+- **Vectori `special` la reduceri:** m2_mlp_f32 și m2_gemm_variants folosesc
+  `--kinds random,special` (±inf, NaN) — ORT și `ref` secvențial coincid pe
+  NaN/inf prin reduceri (NaN==NaN la verificare). `edge` rămâne exclus la
+  reduceri: intrările max-finite produc overflow la inf unde ordinea de
+  acumulare ORT vs `ref` diverge nedefinit.
 - **NaN canonic:** `ref` și RTL emit 0x7FC00000 pentru orice NaN; comparația
   ref vs oracol tratează NaN==NaN și ±0==±0 (clasa E).

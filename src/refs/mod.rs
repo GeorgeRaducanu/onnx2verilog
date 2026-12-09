@@ -238,10 +238,16 @@ pub fn run_graph_all(
             values.insert(out_name.clone(), raw);
             continue;
         }
-        let out_t = &graph.tensors[out_name];
+        let out_t = graph
+            .tensors
+            .get(out_name)
+            .ok_or_else(|| Error::Graph(format!("tensor de ieșire necunoscut {out_name:?}")))?;
         let mut ins = Vec::new();
         for in_name in node.inputs.iter().filter(|s| !s.is_empty()) {
-            let t = &graph.tensors[in_name];
+            let t = graph
+                .tensors
+                .get(in_name)
+                .ok_or_else(|| Error::Graph(format!("tensor de intrare necunoscut {in_name:?}")))?;
             let raw = values
                 .get(in_name)
                 .ok_or_else(|| Error::Graph(format!("valoare lipsă pentru {in_name:?}")))?;
