@@ -136,9 +136,65 @@ pub fn check_node(graph: &Graph, node: &Node) -> Result<()> {
             }
             Ok(())
         }
+        "Gemm" => {
+            let non_empty: Vec<&String> = node.inputs.iter().filter(|s| !s.is_empty()).collect();
+            if non_empty.len() < 2 {
+                return Err(Error::Shape {
+                    op: node.op_type.clone(),
+                    node: node.name.clone(),
+                    msg: format!("Gemm: aștept ≥2 intrări, am {}", non_empty.len()),
+                });
+            }
+            let trans_a = gemm_trans(node, "transA");
+            let trans_b = gemm_trans(node, "transB");
+            if let (Some(a), Some(b)) = (shape_of(non_empty[0]), shape_of(non_empty[1])) {
+                if a.len() != 2 || b.len() != 2 {
+                    return Err(Error::Shape {
+                        op: node.op_type.clone(),
+                        node: node.name.clone(),
+                        msg: format!("Gemm rank 2 cerut, am {a:?} x {b:?}"),
+                    });
+                }
+                let (m, ka) = if trans_a { (a[1], a[0]) } else { (a[0], a[1]) };
+                let (kb, n) = if trans_b { (b[1], b[0]) } else { (b[0], b[1]) };
+                if ka != kb {
+                    return Err(Error::Shape {
+                        op: node.op_type.clone(),
+                        node: node.name.clone(),
+                        msg: format!("Gemm K incompatibil după transpunere: {a:?} x {b:?}"),
+                    });
+                }
+                if let Some(out) = shape_of(&node.outputs[0]) {
+                    let want = [m, n];
+                    if out != want {
+                        return Err(Error::Shape {
+                            op: node.op_type.clone(),
+                            node: node.name.clone(),
+                            msg: format!("Gemm ieșire {out:?} ≠ {want:?}"),
+                        });
+                    }
+                }
+                // C (bias) opțional: trebuie să fie broadcastabil la [m, n].
+                if let Some(c) = non_empty.get(2).and_then(|n| shape_of(n)) {
+                    if broadcast(c, &[m, n]).is_none() {
+                        return Err(Error::Shape {
+                            op: node.op_type.clone(),
+                            node: node.name.clone(),
+                            msg: format!("Gemm bias {c:?} nu se broadcast la [{m},{n}]"),
+                        });
+                    }
+                }
+            }
+            Ok(())
+        }
         // Operatori fără regulă încă: nu validăm shape-ul aici.
         _ => Ok(()),
     }
+}
+
+/// Citește atributul de transpunere (transA/transB) al unui Gemm (0 implicit).
+fn gemm_trans(node: &Node, key: &str) -> bool {
+    matches!(node.attributes.get(key), Some(crate::ir::Attribute::Int(v)) if *v != 0)
 }
 
 #[cfg(test)]

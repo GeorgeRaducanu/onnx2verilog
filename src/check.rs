@@ -67,16 +67,199 @@ pub fn compare_exact(a: &Path, b: &Path) -> Result<CheckResult> {
 }
 
 /// Verifică un director `out/`: RTL (sim_out.hex) vs ref (vec_ref.hex), exact,
-/// și ref vs oracol (vec_exp.hex), exact pentru clasa E (M0).
+/// și ref vs oracol (vec_exp.hex), după clasa fiecărei ieșiri (din outmeta.json).
 pub fn check_dir(out_dir: &Path) -> Result<(CheckResult, CheckResult)> {
     let sim = out_dir.join("sim_out.hex");
     let vref = out_dir.join("vec_ref.hex");
     let vexp = out_dir.join("vec_exp.hex");
 
+    // RTL vs ref: întotdeauna bit-exact (regula de aur).
     let rtl_vs_ref = compare_exact(&sim, &vref)?;
-    // ref vs oracol: pentru M0 (clasa E) comparație exactă.
-    let ref_vs_exp = compare_exact(&vref, &vexp)?;
+
+    // ref vs oracol: după clasă și dtype (din outmeta.json dacă există).
+    let ref_vs_exp = match std::fs::read_to_string(out_dir.join("outmeta.json")) {
+        Ok(meta) => compare_oracle(&vref, &vexp, &parse_outmeta(&meta)?)?,
+        // Compatibil M0/M1 (fără outmeta): comparație exactă.
+        Err(_) => compare_exact(&vref, &vexp)?,
+    };
     Ok((rtl_vs_ref, ref_vs_exp))
+}
+
+/// Descriptorul unei ieșiri pentru comparația ref vs oracol.
+#[derive(Debug, Clone)]
+struct OutMeta {
+    dtype: String,
+    numel: usize,
+    class: String,
+}
+
+/// Parse minimal al `outmeta.json` (în ordinea ieșirilor de graf).
+fn parse_outmeta(text: &str) -> Result<Vec<OutMeta>> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(p) = text[i..].find("\"dtype\":\"") {
+        let ds = i + p + "\"dtype\":\"".len();
+        let de = text[ds..]
+            .find('"')
+            .ok_or_else(|| Error::Graph("outmeta.json: dtype neterminat".into()))?;
+        let dtype = text[ds..ds + de].to_string();
+        let rest = &text[ds + de..];
+        let np = rest
+            .find("\"numel\":")
+            .ok_or_else(|| Error::Graph("outmeta.json: lipsește numel".into()))?;
+        let ns = np + "\"numel\":".len();
+        let nb = rest[ns..].as_bytes();
+        let mut j = 0;
+        while j < nb.len() && nb[j].is_ascii_digit() {
+            j += 1;
+        }
+        let numel: usize = rest[ns..ns + j]
+            .parse()
+            .map_err(|e| Error::Graph(format!("outmeta.json numel invalid: {e}")))?;
+        let cp = rest
+            .find("\"class\":\"")
+            .ok_or_else(|| Error::Graph("outmeta.json: lipsește class".into()))?;
+        let cs = cp + "\"class\":\"".len();
+        let ce = rest[cs..]
+            .find('"')
+            .ok_or_else(|| Error::Graph("outmeta.json: class neterminat".into()))?;
+        let class = rest[cs..cs + ce].to_string();
+        out.push(OutMeta {
+            dtype,
+            numel,
+            class,
+        });
+        i = ds + de + cs + ce;
+    }
+    Ok(out)
+}
+
+/// Compară ref vs oracol folosind descriptorul de ieșiri. Pentru fiecare caz,
+/// fiecare ieșire ocupă `numel` cuvinte, în ordinea din outmeta.
+/// - float + clasa E: egal dacă NaN==NaN, ±0==±0, altfel biți identici.
+/// - float + clasa R/T: egal în toleranța dtype-ului (sau NaN/±0).
+/// - întreg: exact (clasa E) sau ±lsb (R/T).
+fn compare_oracle(vref: &Path, vexp: &Path, meta: &[OutMeta]) -> Result<CheckResult> {
+    let la = read_hex_lines(vref)?;
+    let lb = read_hex_lines(vexp)?;
+    if la.len() != lb.len() {
+        return Err(Error::Graph(format!(
+            "lungimi diferite ref/oracol: {} vs {}",
+            la.len(),
+            lb.len()
+        )));
+    }
+    let per_case: usize = meta.iter().map(|m| m.numel).sum();
+    if per_case == 0 {
+        return compare_exact(vref, vexp);
+    }
+    if la.len() % per_case != 0 {
+        return Err(Error::Graph(format!(
+            "linii ref ({}) nu sunt multiplu de per_case ({})",
+            la.len(),
+            per_case
+        )));
+    }
+    let n_cases = la.len() / per_case;
+
+    let mut mismatches = 0usize;
+    let mut first_diff = None;
+    let mut idx = 0usize;
+    for _case in 0..n_cases {
+        for m in meta {
+            for _ in 0..m.numel {
+                let r = la[idx].as_str();
+                let e = lb[idx].as_str();
+                if !values_match(r, e, m) {
+                    mismatches += 1;
+                    if first_diff.is_none() {
+                        first_diff = Some(idx);
+                    }
+                }
+                idx += 1;
+            }
+        }
+    }
+    Ok(CheckResult {
+        total: la.len(),
+        mismatches,
+        first_diff,
+    })
+}
+
+/// Toleranța (rtol, atol) per dtype float (oglindă a tolerances.toml).
+fn float_tol(dtype: &str) -> (f64, f64) {
+    match dtype {
+        "f64" => (1e-12, 1e-14),
+        "f32" => (1e-5, 1e-6),
+        "f16" => (2e-3, 1e-4),
+        "bf16" => (2e-2, 1e-3),
+        _ => (0.0, 0.0),
+    }
+}
+
+/// Compară două cuvinte hex conform descriptorului unei ieșiri.
+fn values_match(r: &str, e: &str, m: &OutMeta) -> bool {
+    match m.dtype.as_str() {
+        "f32" => f32_match(r, e, m.class == "E"),
+        "f64" | "f16" | "bf16" => {
+            // Nefolosit în M2 (doar f32), dar tratat pentru viitor: comparație
+            // bit-exact (clasa E) sau egalitate numerică (R/T) — M3 le rafinează.
+            let nr = u64::from_str_radix(r, 16).ok();
+            let ne = u64::from_str_radix(e, 16).ok();
+            matches!((nr, ne), (Some(a), Some(b)) if a == b)
+        }
+        // Întregi: exact pentru E; ±lsb pentru R/T.
+        _ => {
+            let nr = u64::from_str_radix(r, 16).ok();
+            let ne = u64::from_str_radix(e, 16).ok();
+            match (nr, ne) {
+                (Some(a), Some(b)) => {
+                    if m.class == "E" {
+                        a == b
+                    } else {
+                        a == b || a.wrapping_sub(b) == 1 || b.wrapping_sub(a) == 1
+                    }
+                }
+                _ => false,
+            }
+        }
+    }
+}
+
+/// Compară două cuvinte hex f32 (8 cifre). Clasa E: NaN==NaN, ±0==±0, altfel biți
+/// egali. Clasa R/T: în plus, egalitate numerică în toleranța f32.
+fn f32_match(r: &str, e: &str, exact: bool) -> bool {
+    let (br, be) = match (u32::from_str_radix(r, 16), u32::from_str_radix(e, 16)) {
+        (Ok(a), Ok(b)) => (a, b),
+        _ => return false,
+    };
+    let fr = f32::from_bits(br);
+    let fe = f32::from_bits(be);
+    if fr.is_nan() && fe.is_nan() {
+        return true;
+    }
+    if fr.is_nan() != fe.is_nan() {
+        return false;
+    }
+    if br == be {
+        return true;
+    }
+    // ±0 == ±0.
+    if fr == 0.0 && fe == 0.0 {
+        return true;
+    }
+    if exact {
+        // Clasa E: doar egalitate exactă de biți (deja verificată) sau ±0/NaN.
+        return false;
+    }
+    // Clasa R/T: toleranță.
+    let (rtol, atol) = float_tol("f32");
+    let (a, b) = (fr as f64, fe as f64);
+    if a.is_infinite() || b.is_infinite() {
+        return a == b;
+    }
+    (a - b).abs() <= atol + rtol * b.abs()
 }
 
 /// Rezultatul comparației per-nod.

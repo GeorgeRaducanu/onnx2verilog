@@ -160,6 +160,7 @@ pub fn compile(
     // 4. Vectori + testbench (dacă avem vectori).
     let cycles_note = if let Some(vecs) = vectors {
         write_vectors(graph, out_dir, vecs, &mut files)?;
+        write_outmeta(graph, registry, &plan, out_dir, &mut files)?;
         if opts.dump_all {
             write_pernode_ref(graph, &plan, out_dir, vecs, &mut files)?;
         }

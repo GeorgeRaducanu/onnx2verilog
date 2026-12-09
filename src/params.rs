@@ -71,6 +71,35 @@ fn unary_op_code(op: &str) -> Option<i64> {
     })
 }
 
+/// (EXP, MAN) pentru dtype-urile float. În M2 doar f32.
+fn float_exp_man(dtype: DType) -> Option<(i64, i64)> {
+    Some(match dtype {
+        DType::F32 => (8, 23),
+        DType::F64 => (11, 52),
+        DType::F16 => (5, 10),
+        DType::Bf16 => (8, 7),
+        _ => return None,
+    })
+}
+
+/// Citește un atribut întreg al unui nod (implicit `def`).
+fn attr_i64(node: &Node, key: &str, def: i64) -> i64 {
+    match node.attributes.get(key) {
+        Some(crate::ir::Attribute::Int(v)) => *v,
+        _ => def,
+    }
+}
+
+/// Citește un atribut float al unui nod ca biți f32 (implicit `def`).
+fn attr_f32_bits(node: &Node, key: &str, def: f32) -> i64 {
+    let v = match node.attributes.get(key) {
+        Some(crate::ir::Attribute::Float(v)) => *v,
+        Some(crate::ir::Attribute::Int(v)) => *v as f32,
+        _ => def,
+    };
+    v.to_bits() as i64
+}
+
 /// Accesează un tensor sau întoarce o eroare clară (fără panică în lib).
 fn tensor<'a>(graph: &'a Graph, name: &str, node: &Node) -> Result<&'a crate::ir::Tensor> {
     graph.tensors.get(name).ok_or_else(|| Error::Shape {
@@ -217,6 +246,29 @@ pub fn matmul(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
 
 /// Dispecerul: alege furnizorul de parametri după op.
 pub fn provide(graph: &Graph, node: &Node, _out_dtype: DType) -> Result<Vec<(String, i64)>> {
+    let out_t = output(graph, node)?;
+    let is_float = out_t.dtype.is_float()
+        || (node.op_type == "Cast"
+            && inputs(node, 1)
+                .ok()
+                .and_then(|ins| tensor(graph, ins[0], node).ok())
+                .map(|t| t.dtype.is_float())
+                .unwrap_or(false));
+
+    if is_float {
+        return match node.op_type.as_str() {
+            "Add" | "Sub" | "Mul" | "Max" | "Min" => fp_binary(graph, node),
+            "Relu" | "Neg" | "Abs" => fp_unary(graph, node),
+            "MatMul" => fp_matmul(graph, node),
+            "Gemm" => fp_gemm(graph, node),
+            "Cast" => cast_fp_int(graph, node),
+            other => Err(Error::Unsupported(format!(
+                "furnizor de parametri float pentru {other} (nod {:?})",
+                node.name
+            ))),
+        };
+    }
+
     match node.op_type.as_str() {
         "Add" | "Sub" | "Mul" | "Max" | "Min" => ew_binary(graph, node),
         "Relu" | "Neg" | "Abs" => ew_unary(graph, node),
@@ -227,4 +279,193 @@ pub fn provide(graph: &Graph, node: &Node, _out_dtype: DType) -> Result<Vec<(Str
             node.name
         ))),
     }
+}
+
+/// Parametrii unui operator binar elementwise f32 (schelet `o2v_fp_binary`).
+pub fn fp_binary(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
+    let ins = inputs(node, 2)?;
+    let out_t = output(graph, node)?;
+    let a = tensor(graph, ins[0], node)?;
+    let b = tensor(graph, ins[1], node)?;
+    let (exp, man) = float_exp_man(out_t.dtype)
+        .ok_or_else(|| Error::Unsupported(format!("fp_binary dtype {}", out_t.dtype.name())))?;
+    let d = pad4(&out_t.shape);
+    let sa = broadcast_strides4(&out_t.shape, &a.shape);
+    let sb = broadcast_strides4(&out_t.shape, &b.shape);
+    let op_code = binary_op_code(&node.op_type)
+        .ok_or_else(|| Error::Unsupported(format!("fp_binary op {}", node.op_type)))?;
+    Ok(vec![
+        ("EXP".into(), exp),
+        ("MAN".into(), man),
+        ("OP".into(), op_code),
+        ("NUMEL".into(), out_t.numel() as i64),
+        ("D0".into(), d[0] as i64),
+        ("D1".into(), d[1] as i64),
+        ("D2".into(), d[2] as i64),
+        ("D3".into(), d[3] as i64),
+        ("A0".into(), sa[0] as i64),
+        ("A1".into(), sa[1] as i64),
+        ("A2".into(), sa[2] as i64),
+        ("A3".into(), sa[3] as i64),
+        ("B0".into(), sb[0] as i64),
+        ("B1".into(), sb[1] as i64),
+        ("B2".into(), sb[2] as i64),
+        ("B3".into(), sb[3] as i64),
+        ("AW_IN0".into(), addr_width(a.numel()) as i64),
+        ("AW_IN1".into(), addr_width(b.numel()) as i64),
+        ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
+    ])
+}
+
+/// Parametrii unui operator unar elementwise f32 (schelet `o2v_fp_unary`).
+pub fn fp_unary(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
+    let ins = inputs(node, 1)?;
+    let out_t = output(graph, node)?;
+    let a = tensor(graph, ins[0], node)?;
+    let (exp, man) = float_exp_man(out_t.dtype)
+        .ok_or_else(|| Error::Unsupported(format!("fp_unary dtype {}", out_t.dtype.name())))?;
+    let op_code = unary_op_code(&node.op_type)
+        .ok_or_else(|| Error::Unsupported(format!("fp_unary op {}", node.op_type)))?;
+    Ok(vec![
+        ("EXP".into(), exp),
+        ("MAN".into(), man),
+        ("OP".into(), op_code),
+        ("NUMEL".into(), out_t.numel() as i64),
+        ("AW_IN0".into(), addr_width(a.numel()) as i64),
+        ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
+    ])
+}
+
+/// Parametrii `MatMul` f32 2D (schelet `o2v_fp_matmul`).
+pub fn fp_matmul(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
+    let ins = inputs(node, 2)?;
+    let a = tensor(graph, ins[0], node)?;
+    let b = tensor(graph, ins[1], node)?;
+    let out_t = output(graph, node)?;
+    if a.shape.len() != 2 || b.shape.len() != 2 {
+        return Err(Error::Shape {
+            op: "MatMul".into(),
+            node: node.name.clone(),
+            msg: format!("rank 2 cerut, am {:?} x {:?}", a.shape, b.shape),
+        });
+    }
+    let (m, ka) = (a.shape[0], a.shape[1]);
+    let (kb, n) = (b.shape[0], b.shape[1]);
+    if ka != kb {
+        return Err(Error::Shape {
+            op: "MatMul".into(),
+            node: node.name.clone(),
+            msg: format!("K incompatibil: {:?} x {:?}", a.shape, b.shape),
+        });
+    }
+    let (exp, man) = float_exp_man(out_t.dtype)
+        .ok_or_else(|| Error::Unsupported(format!("fp_matmul dtype {}", out_t.dtype.name())))?;
+    Ok(vec![
+        ("EXP".into(), exp),
+        ("MAN".into(), man),
+        ("M".into(), m as i64),
+        ("N".into(), n as i64),
+        ("K".into(), ka as i64),
+        ("NUMEL".into(), out_t.numel() as i64),
+        ("AW_IN0".into(), addr_width(a.numel()) as i64),
+        ("AW_IN1".into(), addr_width(b.numel()) as i64),
+        ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
+    ])
+}
+
+/// Parametrii `Gemm` f32 (schelet `o2v_fp_gemm`): M/N/K după transpunere,
+/// alpha/beta ca biți f32, flag-uri transA/transB și prezența bias-ului C.
+pub fn fp_gemm(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
+    let ins = inputs(node, 2)?;
+    let a = tensor(graph, ins[0], node)?;
+    let b = tensor(graph, ins[1], node)?;
+    let out_t = output(graph, node)?;
+    if a.shape.len() != 2 || b.shape.len() != 2 {
+        return Err(Error::Shape {
+            op: "Gemm".into(),
+            node: node.name.clone(),
+            msg: format!("rank 2 cerut, am {:?} x {:?}", a.shape, b.shape),
+        });
+    }
+    let trans_a = attr_i64(node, "transA", 0);
+    let trans_b = attr_i64(node, "transB", 0);
+    let (m, ka) = if trans_a != 0 {
+        (a.shape[1], a.shape[0])
+    } else {
+        (a.shape[0], a.shape[1])
+    };
+    let (_kb, n) = if trans_b != 0 {
+        (b.shape[1], b.shape[0])
+    } else {
+        (b.shape[0], b.shape[1])
+    };
+    let (exp, man) = float_exp_man(out_t.dtype)
+        .ok_or_else(|| Error::Unsupported(format!("fp_gemm dtype {}", out_t.dtype.name())))?;
+    let has_c = if ins.len() >= 3 { 1 } else { 0 };
+    // Bias-ul C: strides broadcast la [M, N] (0 pe axa de broadcast).
+    let (cs0, cs1) = if has_c == 1 {
+        let c = tensor(graph, ins[2], node)?;
+        let s = broadcast_strides4(&[m, n], &c.shape);
+        // [M,N] ocupă ultimele 2 axe din pad4: indicii 2 (M) și 3 (N).
+        (s[2] as i64, s[3] as i64)
+    } else {
+        (0, 0)
+    };
+    Ok(vec![
+        ("EXP".into(), exp),
+        ("MAN".into(), man),
+        ("M".into(), m as i64),
+        ("N".into(), n as i64),
+        ("K".into(), ka as i64),
+        ("TRANSA".into(), if trans_a != 0 { 1 } else { 0 }),
+        ("TRANSB".into(), if trans_b != 0 { 1 } else { 0 }),
+        ("ALPHA".into(), attr_f32_bits(node, "alpha", 1.0)),
+        ("BETA".into(), attr_f32_bits(node, "beta", 1.0)),
+        ("HAS_C".into(), has_c),
+        ("CS_M".into(), cs0),
+        ("CS_N".into(), cs1),
+        ("NUMEL".into(), out_t.numel() as i64),
+        ("AW_IN0".into(), addr_width(a.numel()) as i64),
+        ("AW_IN1".into(), addr_width(b.numel()) as i64),
+        (
+            "AW_IN2".into(),
+            addr_width(if has_c == 1 {
+                tensor(graph, ins[2], node)?.numel()
+            } else {
+                1
+            }) as i64,
+        ),
+        ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
+    ])
+}
+
+/// Parametrii `Cast` f32 <-> întreg (schelet `o2v_cast_fp_int`).
+/// DIR: 0 = f32->int (trunchiere spre zero, saturare), 1 = int->f32 (RNE).
+pub fn cast_fp_int(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
+    let ins = inputs(node, 1)?;
+    let out_t = output(graph, node)?;
+    let a = tensor(graph, ins[0], node)?;
+    let (dir, int_bits, int_sgn) = if a.dtype.is_float() {
+        // f32 -> int
+        (
+            0i64,
+            out_t.dtype.bits() as i64,
+            i64::from(out_t.dtype.is_signed_int()),
+        )
+    } else {
+        // int -> f32
+        (
+            1i64,
+            a.dtype.bits() as i64,
+            i64::from(a.dtype.is_signed_int()),
+        )
+    };
+    Ok(vec![
+        ("DIR".into(), dir),
+        ("INT_W".into(), int_bits),
+        ("INT_SGN".into(), int_sgn),
+        ("NUMEL".into(), out_t.numel() as i64),
+        ("AW_IN0".into(), addr_width(a.numel()) as i64),
+        ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
+    ])
 }

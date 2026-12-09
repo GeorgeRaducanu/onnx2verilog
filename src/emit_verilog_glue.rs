@@ -373,6 +373,65 @@ fn write_pernode_ref(
     Ok(())
 }
 
+/// Scrie `outmeta.json`: pentru fiecare ieșire de graf, (nume, dtype, numel,
+/// clasa de verificare). `check` îl folosește pentru a compara ref vs oracol
+/// cu toleranța potrivită (clasa E exact/NaN-aware, R/T cu toleranță).
+fn write_outmeta(
+    graph: &Graph,
+    registry: &Registry,
+    plan: &MemPlan,
+    out_dir: &Path,
+    files: &mut Vec<String>,
+) -> Result<()> {
+    use std::collections::HashMap as Map;
+
+    // Producătorul fiecărui tensor canonic + clasa template-ului lui.
+    let mut class_of: Map<String, crate::registry::OpClass> = Map::new();
+    for &ni in &plan.compute_order {
+        let node = &graph.nodes[ni];
+        if let Some(out) = node.outputs.first() {
+            if !out.is_empty() {
+                let canon = plan.alias.canonical(out).to_string();
+                if let Some(t) = registry.find(graph, node) {
+                    class_of.insert(canon, t.class);
+                }
+            }
+        }
+    }
+
+    let class_str = |c: Option<&crate::registry::OpClass>| -> &'static str {
+        match c {
+            Some(crate::registry::OpClass::E) => "E",
+            Some(crate::registry::OpClass::R) => "R",
+            Some(crate::registry::OpClass::T) => "T",
+            // Ieșire = alias direct al unei intrări/inițializer (fără producător):
+            // comparație exactă (clasa E).
+            None => "E",
+        }
+    };
+
+    let mut json = String::from("{\"outputs\":[");
+    for (i, name) in graph.outputs.iter().enumerate() {
+        if i > 0 {
+            json.push(',');
+        }
+        let t = &graph.tensors[name];
+        let canon = plan.alias.canonical(name);
+        let cls = class_str(class_of.get(canon));
+        json.push_str(&format!(
+            "{{\"name\":\"{}\",\"dtype\":\"{}\",\"numel\":{},\"class\":\"{}\"}}",
+            name,
+            t.dtype.name(),
+            t.numel(),
+            cls
+        ));
+    }
+    json.push_str("]}");
+    std::fs::write(out_dir.join("outmeta.json"), json)?;
+    files.push("outmeta.json".into());
+    Ok(())
+}
+
 /// Scrie vec_in.hex, vec_ref.hex, vec_exp.hex din vectori (plan §8).
 fn write_vectors(
     graph: &Graph,

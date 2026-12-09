@@ -4,11 +4,12 @@
 //! Fiecare `ref` operează pe biții bruți (little-endian) ai tensorilor și produce
 //! biții bruți ai ieșirii, cu semantica exactă din §5.
 
+pub mod float;
 pub mod int;
 
 use crate::dtype::DType;
 use crate::error::{Error, Result};
-use crate::ir::Graph;
+use crate::ir::{Attribute, Graph};
 use crate::shapes;
 
 /// Intrările unui `ref`: pentru fiecare tensor de intrare, (dtype, shape, octeți).
@@ -26,18 +27,62 @@ pub struct RefOutput {
 }
 
 /// Evaluează un nod cu `ref`-ul potrivit (op + dtype). Întoarce octeții ieșirii.
+///
+/// `attrs` sunt atributele nodului (necesare pentru Gemm: alpha/beta/transA/transB).
 pub fn eval_node(
     op: &str,
     out_dtype: DType,
     out_shape: &[usize],
     inputs: &[RefInput],
+    attrs: &std::collections::HashMap<String, Attribute>,
 ) -> Result<RefOutput> {
+    // Alege familia (întreg vs float) după dtype-ul de ieșire, respectiv al
+    // sursei pentru Cast (care poate schimba familia).
+    let float_family = out_dtype.is_float()
+        || (op == "Cast" && inputs.first().map(|i| i.dtype.is_float()).unwrap_or(false));
+
+    if float_family {
+        return match op {
+            "Add" | "Sub" | "Mul" | "Max" | "Min" => {
+                float::binary(op, out_dtype, out_shape, inputs)
+            }
+            "Relu" | "Neg" | "Abs" => float::unary(op, out_dtype, out_shape, inputs),
+            "MatMul" => float::matmul(out_dtype, out_shape, inputs),
+            "Gemm" => {
+                let alpha = attr_f32(attrs, "alpha", 1.0);
+                let beta = attr_f32(attrs, "beta", 1.0);
+                let trans_a = attr_i64(attrs, "transA", 0) != 0;
+                let trans_b = attr_i64(attrs, "transB", 0) != 0;
+                float::gemm(out_dtype, out_shape, inputs, alpha, beta, trans_a, trans_b)
+            }
+            "Cast" => float::cast(out_dtype, out_shape, inputs),
+            other => Err(Error::Unsupported(format!("ref float pentru op {other:?}"))),
+        };
+    }
+
     match op {
         "Add" | "Sub" | "Mul" | "Max" | "Min" => int::binary(op, out_dtype, out_shape, inputs),
         "Relu" | "Neg" | "Abs" => int::unary(op, out_dtype, out_shape, inputs),
         "Cast" => int::cast(out_dtype, out_shape, inputs),
         "MatMul" => int::matmul(out_dtype, out_shape, inputs),
         other => Err(Error::Unsupported(format!("ref pentru op {other:?}"))),
+    }
+}
+
+/// Citește un atribut float cu valoare implicită.
+fn attr_f32(attrs: &std::collections::HashMap<String, Attribute>, key: &str, def: f32) -> f32 {
+    match attrs.get(key) {
+        Some(Attribute::Float(v)) => *v,
+        Some(Attribute::Int(v)) => *v as f32,
+        _ => def,
+    }
+}
+
+/// Citește un atribut întreg cu valoare implicită.
+fn attr_i64(attrs: &std::collections::HashMap<String, Attribute>, key: &str, def: i64) -> i64 {
+    match attrs.get(key) {
+        Some(Attribute::Int(v)) => *v,
+        _ => def,
     }
 }
 
@@ -135,7 +180,13 @@ pub fn run_graph(
             });
         }
 
-        let out = eval_node(&node.op_type, out_t.dtype, &out_t.shape, &ins)?;
+        let out = eval_node(
+            &node.op_type,
+            out_t.dtype,
+            &out_t.shape,
+            &ins,
+            &node.attributes,
+        )?;
         values.insert(out_name.clone(), out.raw);
     }
 
@@ -200,7 +251,13 @@ pub fn run_graph_all(
                 raw,
             });
         }
-        let out = eval_node(&node.op_type, out_t.dtype, &out_t.shape, &ins)?;
+        let out = eval_node(
+            &node.op_type,
+            out_t.dtype,
+            &out_t.shape,
+            &ins,
+            &node.attributes,
+        )?;
         values.insert(out_name.clone(), out.raw);
     }
     Ok(values)
