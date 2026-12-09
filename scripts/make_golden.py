@@ -132,6 +132,21 @@ def gen_edge(enum, shape):
     return cases
 
 
+def gen_special(enum, shape):
+    """Cazuri speciale float: ±inf, NaN (doar pentru dtype-uri float)."""
+    name = dtype_name(enum)
+    if not (name in ("f32", "f64", "f16", "bf16")):
+        return []
+    numel = int(np.prod(shape)) if shape else 1
+    nd = ml_float(enum)
+    inf = np.array(np.inf, dtype=nd)
+    vals = [inf, -inf, np.array(np.nan, dtype=nd)]
+    cases = []
+    for val in vals:
+        cases.append(np.full(numel, val, dtype=nd).reshape(shape))
+    return cases
+
+
 def ml_float(enum):
     name = dtype_name(enum)
     if name == "bf16":
@@ -254,6 +269,8 @@ def main():
             col += gen_random(rng, enum, shape, args.random, frange=args.frange)
         if "edge" in kinds:
             col += gen_edge(enum, shape)
+        if "special" in kinds:
+            col += gen_special(enum, shape)
         per_input_cases[name] = col
         counts.append(len(col))
     n_cases = min(counts) if counts else 0
