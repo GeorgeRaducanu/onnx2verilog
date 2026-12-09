@@ -13,7 +13,7 @@ ops    = ["Add", "Sub", "Mul", "Relu", "Neg", "Abs", "Max", "Min", "MatMul", "Ca
 dtypes = ["i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bool", "f32", "f64", "bf16", "f16"]
 
 [m2]
-models = ["m2_add_mul_f32", "m2_mlp_f32", "m2_gemm_variants"]
+models = ["m2_add_mul_f32", "m2_mlp_f32", "m2_gemm_variants", "m2_cast_f32"]
 ops    = ["Add", "Sub", "Mul", "Relu", "Neg", "Abs", "Max", "Min", "MatMul", "Gemm", "Cast"]
 dtypes = ["f32"]
 

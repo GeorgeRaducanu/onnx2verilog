@@ -29,8 +29,14 @@ if [ "$DUMP" = "dump" ]; then
 fi
 
 # 1. Oracol -> vectori (dacă lipsesc).
+# Un model poate furniza argumente suplimentare pentru make_golden printr-un
+# fișier sidecar models/<name>.golden_args (ex. "--kinds random --frange 1e6").
+EXTRA_GOLDEN=""
+if [ -f "models/$NAME.golden_args" ]; then
+  EXTRA_GOLDEN="$(cat "models/$NAME.golden_args")"
+fi
 if [ ! -f "$VEC" ]; then
-  "$PY" scripts/make_golden.py "$MODEL" --out "$VEC" $GOLDEN_ARG
+  "$PY" scripts/make_golden.py "$MODEL" --out "$VEC" $GOLDEN_ARG $EXTRA_GOLDEN
 fi
 
 # 2. Compilează în Verilog + vectori + testbench.

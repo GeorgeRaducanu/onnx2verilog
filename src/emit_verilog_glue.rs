@@ -374,8 +374,10 @@ fn write_pernode_ref(
 }
 
 /// Scrie `outmeta.json`: pentru fiecare ieșire de graf, (nume, dtype, numel,
-/// clasa de verificare). `check` îl folosește pentru a compara ref vs oracol
-/// cu toleranța potrivită (clasa E exact/NaN-aware, R/T cu toleranță).
+/// clasa de verificare). Clasa unei ieșiri = cea mai largă clasă (E<R<T) a
+/// oricărui operator de pe drumul care o produce (tolerances.toml: "toleranța
+/// ieșirii = cea mai largă clasă prezentă pe drum"). `check` o folosește pentru
+/// a compara ref vs oracol cu toleranța potrivită.
 fn write_outmeta(
     graph: &Graph,
     registry: &Registry,
@@ -385,30 +387,53 @@ fn write_outmeta(
 ) -> Result<()> {
     use std::collections::HashMap as Map;
 
-    // Producătorul fiecărui tensor canonic + clasa template-ului lui.
-    let mut class_of: Map<String, crate::registry::OpClass> = Map::new();
-    for &ni in &plan.compute_order {
-        let node = &graph.nodes[ni];
-        if let Some(out) = node.outputs.first() {
-            if !out.is_empty() {
-                let canon = plan.alias.canonical(out).to_string();
-                if let Some(t) = registry.find(graph, node) {
-                    class_of.insert(canon, t.class);
-                }
-            }
+    // rank: E=0, R=1, T=2.
+    fn rank(c: crate::registry::OpClass) -> u8 {
+        match c {
+            crate::registry::OpClass::E => 0,
+            crate::registry::OpClass::R => 1,
+            crate::registry::OpClass::T => 2,
+        }
+    }
+    fn unrank(r: u8) -> &'static str {
+        match r {
+            0 => "E",
+            1 => "R",
+            _ => "T",
         }
     }
 
-    let class_str = |c: Option<&crate::registry::OpClass>| -> &'static str {
-        match c {
-            Some(crate::registry::OpClass::E) => "E",
-            Some(crate::registry::OpClass::R) => "R",
-            Some(crate::registry::OpClass::T) => "T",
-            // Ieșire = alias direct al unei intrări/inițializer (fără producător):
-            // comparație exactă (clasa E).
-            None => "E",
+    // Clasa proprie a producătorului fiecărui tensor canonic (0 dacă fără producător).
+    let order = graph.topo_order()?;
+    // Clasa efectivă acumulată per tensor canonic (max pe drum).
+    let mut eff: Map<String, u8> = Map::new();
+
+    for &ni in &order {
+        let node = &graph.nodes[ni];
+        let out = match node.outputs.first() {
+            Some(o) if !o.is_empty() => o,
+            _ => continue,
+        };
+        let out_canon = plan.alias.canonical(out).to_string();
+
+        // Clasa proprie a nodului (operatorii de formă nu au template => E).
+        let own = if crate::shape_ops::is_shape_op(&node.op_type) {
+            0
+        } else {
+            registry.find(graph, node).map(|t| rank(t.class)).unwrap_or(0)
+        };
+
+        // Max peste clasa proprie și clasele efective ale intrărilor.
+        let mut m = own;
+        for inp in node.inputs.iter().filter(|s| !s.is_empty()) {
+            let canon = plan.alias.canonical(inp);
+            if let Some(&c) = eff.get(canon) {
+                m = m.max(c);
+            }
         }
-    };
+        let cur = eff.entry(out_canon).or_insert(0);
+        *cur = (*cur).max(m);
+    }
 
     let mut json = String::from("{\"outputs\":[");
     for (i, name) in graph.outputs.iter().enumerate() {
@@ -417,7 +442,7 @@ fn write_outmeta(
         }
         let t = &graph.tensors[name];
         let canon = plan.alias.canonical(name);
-        let cls = class_str(class_of.get(canon));
+        let cls = unrank(eff.get(canon).copied().unwrap_or(0));
         json.push_str(&format!(
             "{{\"name\":\"{}\",\"dtype\":\"{}\",\"numel\":{},\"class\":\"{}\"}}",
             name,

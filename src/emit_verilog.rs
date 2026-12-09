@@ -406,6 +406,16 @@ fn emit_op_instance(
             "        .in{ii}_addr(op{k}_in{ii}_addr), .in{ii}_rdata(op{k}_in{ii}_rdata),\n"
         ));
     }
+    // Porturi de intrare declarate de template dar absente din nod (ex. bias C
+    // opțional la Gemm): adresa lăsată deschisă, rdata legat la 0
+    // (§6: intrare opțională absentă => HAS=0, legată la 0).
+    if t.inputs > ins.len() {
+        for ii in ins.len()..t.inputs {
+            s.push_str(&format!(
+                "        .in{ii}_addr(), .in{ii}_rdata({{{ow}{{1'b0}}}}),\n"
+            ));
+        }
+    }
     s.push_str(&format!(
         "        .out_addr(op{k}_out_addr), .out_wdata(op{k}_out_wdata), .out_we(op{k}_out_we)\n"
     ));

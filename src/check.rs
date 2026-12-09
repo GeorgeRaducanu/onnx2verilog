@@ -108,7 +108,7 @@ fn parse_outmeta(text: &str) -> Result<Vec<OutMeta>> {
             .find("\"numel\":")
             .ok_or_else(|| Error::Graph("outmeta.json: lipsește numel".into()))?;
         let ns = np + "\"numel\":".len();
-        let nb = rest[ns..].as_bytes();
+        let nb = &rest.as_bytes()[ns..];
         let mut j = 0;
         while j < nb.len() && nb[j].is_ascii_digit() {
             j += 1;
@@ -187,13 +187,19 @@ fn compare_oracle(vref: &Path, vexp: &Path, meta: &[OutMeta]) -> Result<CheckRes
     })
 }
 
-/// Toleranța (rtol, atol) per dtype float (oglindă a tolerances.toml).
-fn float_tol(dtype: &str) -> (f64, f64) {
-    match dtype {
-        "f64" => (1e-12, 1e-14),
-        "f32" => (1e-5, 1e-6),
-        "f16" => (2e-3, 1e-4),
-        "bf16" => (2e-2, 1e-3),
+/// Toleranța (rtol, atol) per dtype float și clasă (oglindă a tolerances.toml).
+/// Clasa R/T folosește o toleranță relativă mai largă (reduceri: ordinea de
+/// acumulare a oracolului diferă de `ref`).
+fn float_tol(dtype: &str, class_r: bool) -> (f64, f64) {
+    match (dtype, class_r) {
+        ("f64", false) => (1e-12, 1e-14),
+        ("f64", true) => (1e-11, 1e-14),
+        ("f32", false) => (1e-5, 1e-6),
+        ("f32", true) => (1e-4, 1e-6),
+        ("f16", false) => (2e-3, 1e-4),
+        ("f16", true) => (5e-3, 1e-4),
+        ("bf16", false) => (2e-2, 1e-3),
+        ("bf16", true) => (5e-2, 1e-3),
         _ => (0.0, 0.0),
     }
 }
@@ -253,8 +259,8 @@ fn f32_match(r: &str, e: &str, exact: bool) -> bool {
         // Clasa E: doar egalitate exactă de biți (deja verificată) sau ±0/NaN.
         return false;
     }
-    // Clasa R/T: toleranță.
-    let (rtol, atol) = float_tol("f32");
+    // Clasa R/T: toleranță mai largă (reduceri).
+    let (rtol, atol) = float_tol("f32", true);
     let (a, b) = (fr as f64, fe as f64);
     if a.is_infinite() || b.is_infinite() {
         return a == b;

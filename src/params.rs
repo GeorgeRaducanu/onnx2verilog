@@ -464,6 +464,8 @@ pub fn cast_fp_int(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
         ("DIR".into(), dir),
         ("INT_W".into(), int_bits),
         ("INT_SGN".into(), int_sgn),
+        ("W_IN".into(), a.dtype.bits() as i64),
+        ("W_OUT".into(), out_t.dtype.bits() as i64),
         ("NUMEL".into(), out_t.numel() as i64),
         ("AW_IN0".into(), addr_width(a.numel()) as i64),
         ("AW_OUT".into(), addr_width(out_t.numel()) as i64),

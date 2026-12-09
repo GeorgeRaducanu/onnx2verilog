@@ -214,6 +214,98 @@ def m1_cast_widths():
     return _finish(graph, "m1_cast_widths")
 
 
+def m2_add_mul_f32():
+    """Operatori elementwise f32: Add, Sub, Mul, Max, Min, Relu, Neg, Abs."""
+    a = helper.make_tensor_value_info("A", TensorProto.FLOAT, [1, 6])
+    b = helper.make_tensor_value_info("B", TensorProto.FLOAT, [1, 6])
+    y = helper.make_tensor_value_info("Y", TensorProto.FLOAT, [1, 6])
+    z = helper.make_tensor_value_info("Z", TensorProto.FLOAT, [1, 6])
+    nodes = [
+        helper.make_node("Add", ["A", "B"], ["s"], name="add0"),
+        helper.make_node("Mul", ["s", "A"], ["p"], name="mul0"),
+        helper.make_node("Sub", ["p", "B"], ["d"], name="sub0"),
+        helper.make_node("Relu", ["d"], ["Y"], name="relu0"),
+        helper.make_node("Max", ["A", "B"], ["mx"], name="max0"),
+        helper.make_node("Min", ["mx", "A"], ["mn"], name="min0"),
+        helper.make_node("Neg", ["mn"], ["ng"], name="neg0"),
+        helper.make_node("Abs", ["ng"], ["Z"], name="abs0"),
+    ]
+    graph = helper.make_graph(nodes, "m2_add_mul_f32", [a, b], [y, z])
+    return _finish(graph, "m2_add_mul_f32")
+
+
+def m2_mlp_f32():
+    """MLP 2 straturi f32: MatMul + Add(bias) + Relu, x2."""
+    rng = np.random.default_rng(11)
+    din, dh, dout = 4, 6, 3
+    w1 = rng.standard_normal((din, dh)).astype(np.float32)
+    b1 = rng.standard_normal((1, dh)).astype(np.float32)
+    w2 = rng.standard_normal((dh, dout)).astype(np.float32)
+    b2 = rng.standard_normal((1, dout)).astype(np.float32)
+    inits = [
+        helper.make_tensor("W1", TensorProto.FLOAT, [din, dh], w1.flatten().tolist()),
+        helper.make_tensor("B1", TensorProto.FLOAT, [1, dh], b1.flatten().tolist()),
+        helper.make_tensor("W2", TensorProto.FLOAT, [dh, dout], w2.flatten().tolist()),
+        helper.make_tensor("B2", TensorProto.FLOAT, [1, dout], b2.flatten().tolist()),
+    ]
+    x = helper.make_tensor_value_info("X", TensorProto.FLOAT, [1, din])
+    y = helper.make_tensor_value_info("Y", TensorProto.FLOAT, [1, dout])
+    nodes = [
+        helper.make_node("MatMul", ["X", "W1"], ["m1"], name="mm1"),
+        helper.make_node("Add", ["m1", "B1"], ["a1"], name="add1"),
+        helper.make_node("Relu", ["a1"], ["h1"], name="relu1"),
+        helper.make_node("MatMul", ["h1", "W2"], ["m2"], name="mm2"),
+        helper.make_node("Add", ["m2", "B2"], ["a2"], name="add2"),
+        helper.make_node("Relu", ["a2"], ["Y"], name="relu2"),
+    ]
+    graph = helper.make_graph(nodes, "m2_mlp_f32", [x], [y], initializer=inits)
+    return _finish(graph, "m2_mlp_f32")
+
+
+def m2_gemm_variants():
+    """Gemm f32: variantă cu transB + bias + alpha/beta, și una fără bias."""
+    rng = np.random.default_rng(13)
+    m, k, n = 2, 3, 4
+    # B stocat [N, K] pentru a folosi transB=1 (Y = A @ B^T).
+    wb = rng.standard_normal((n, k)).astype(np.float32)
+    bias = rng.standard_normal((n,)).astype(np.float32)
+    w2 = rng.standard_normal((k, n)).astype(np.float32)
+    inits = [
+        helper.make_tensor("Wb", TensorProto.FLOAT, [n, k], wb.flatten().tolist()),
+        helper.make_tensor("Bias", TensorProto.FLOAT, [n], bias.flatten().tolist()),
+        helper.make_tensor("W2", TensorProto.FLOAT, [k, n], w2.flatten().tolist()),
+    ]
+    x = helper.make_tensor_value_info("X", TensorProto.FLOAT, [m, k])
+    y = helper.make_tensor_value_info("Y", TensorProto.FLOAT, [m, n])
+    z = helper.make_tensor_value_info("Z", TensorProto.FLOAT, [m, n])
+    nodes = [
+        # Y = alpha*(X @ Wb^T) + beta*Bias
+        helper.make_node(
+            "Gemm", ["X", "Wb", "Bias"], ["Y"],
+            name="gemm0", alpha=0.5, beta=2.0, transB=1,
+        ),
+        # Z = X @ W2 (fără bias, alpha=1, beta implicit)
+        helper.make_node("Gemm", ["X", "W2"], ["Z"], name="gemm1"),
+    ]
+    graph = helper.make_graph(nodes, "m2_gemm_variants", [x], [y, z], initializer=inits)
+    return _finish(graph, "m2_gemm_variants")
+
+
+def m2_cast_f32():
+    """Cast f32<->int: f32->i32 (trunchiere), i32->f32, f32->i64, i64->f32."""
+    x = helper.make_tensor_value_info("X", TensorProto.FLOAT, [1, 6])
+    i32 = helper.make_tensor_value_info("I32", TensorProto.INT32, [1, 6])
+    back = helper.make_tensor_value_info("BACK", TensorProto.FLOAT, [1, 6])
+    i64 = helper.make_tensor_value_info("I64", TensorProto.INT64, [1, 6])
+    nodes = [
+        helper.make_node("Cast", ["X"], ["I32"], name="c0", to=TensorProto.INT32),
+        helper.make_node("Cast", ["I32"], ["BACK"], name="c1", to=TensorProto.FLOAT),
+        helper.make_node("Cast", ["X"], ["I64"], name="c2", to=TensorProto.INT64),
+    ]
+    graph = helper.make_graph(nodes, "m2_cast_f32", [x], [i32, back, i64])
+    return _finish(graph, "m2_cast_f32")
+
+
 MODELS = {
     "m0_add_relu": m0_add_relu,
     "m1_mlp_i32": m1_mlp_i32,
@@ -224,6 +316,10 @@ MODELS = {
     "m1_matmul_i64": m1_matmul_i64,
     "m1_broadcast": m1_broadcast,
     "m1_cast_widths": m1_cast_widths,
+    "m2_add_mul_f32": m2_add_mul_f32,
+    "m2_mlp_f32": m2_mlp_f32,
+    "m2_gemm_variants": m2_gemm_variants,
+    "m2_cast_f32": m2_cast_f32,
 }
 for _dt in ["f32", "f64", "f16", "bf16", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bool"]:
     MODELS[f"m1_identity_{_dt}"] = _make_identity(_dt)

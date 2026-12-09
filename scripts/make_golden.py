@@ -58,7 +58,7 @@ def int_limits(enum):
     return int(info.min), int(info.max)
 
 
-def gen_random(rng, enum, shape, n):
+def gen_random(rng, enum, shape, n, frange=None):
     """n mostre de forma `shape` pentru dtype."""
     numel = int(np.prod(shape)) if shape else 1
     name = dtype_name(enum)
@@ -79,6 +79,11 @@ def gen_random(rng, enum, shape, n):
             else:
                 vals = rng.integers(lo, hi, size=numel, endpoint=True)
                 cases.append(vals.astype(nd).reshape(shape))
+    elif frange is not None:
+        # domeniu restrâns, uniform (pentru Cast float->int reproductibil).
+        for _ in range(n):
+            v = rng.uniform(-frange, frange, size=numel)
+            cases.append(_to_float(v, enum).reshape(shape))
     else:
         for _ in range(n):
             u = rng.uniform(-4.0, 4.0, size=numel)
@@ -216,6 +221,14 @@ def main():
     ap.add_argument("--random", type=int, default=50)
     ap.add_argument("--kinds", default="random,edge")
     ap.add_argument(
+        "--frange",
+        type=float,
+        default=None,
+        help="dacă e dat, mostrele float random sunt uniforme în [-frange, frange] "
+        "(și se dezactivează amestecul exponențial) — util pentru Cast float->int "
+        "unde domeniul trebuie să rămână reprezentabil ca întreg",
+    )
+    ap.add_argument(
         "--dump-all",
         action="store_true",
         help="adaugă fiecare ieșire de nod ca ieșire de graf (pentru check --per-node)",
@@ -238,7 +251,7 @@ def main():
     for name, enum, shape in ins:
         col = []
         if "random" in kinds:
-            col += gen_random(rng, enum, shape, args.random)
+            col += gen_random(rng, enum, shape, args.random, frange=args.frange)
         if "edge" in kinds:
             col += gen_edge(enum, shape)
         per_input_cases[name] = col

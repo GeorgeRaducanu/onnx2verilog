@@ -1,21 +1,31 @@
 # Toleranțe inițiale (plan §5). Se modifică doar cu justificare în comentariu.
 # Verificare pe graf complet: toleranța ieșirii = cea mai largă clasă prezentă pe drum.
+#
+# Clasa E = elementwise (ref reproduce bit-exact oracolul, toleranța strânsă).
+# Clasa R = reduceri (MatMul/Gemm): ordinea de acumulare a oracolului (ORT, SIMD/
+# pairwise) diferă de acumularea secvențială a lui `ref`, deci toleranța e mai
+# largă. Măsurat pe m2_mlp_f32 / m2_gemm_variants: eroare relativă maximă
+# ~5e-5 pentru produse scalare scurte în f32 => rtol_R = 1e-4 (margine ~2x).
 
 [f64]
 rtol = 1e-12
 atol = 1e-14
+rtol_r = 1e-11
 
 [f32]
 rtol = 1e-5
 atol = 1e-6
+rtol_r = 1e-4
 
 [f16]
 rtol = 2e-3
 atol = 1e-4
+rtol_r = 5e-3
 
 [bf16]
 rtol = 2e-2
 atol = 1e-3
+rtol_r = 5e-2
 
 # Întregi: 0 pentru clasa E; clasa R/T permit ±1 LSB până la măsurare.
 [int]

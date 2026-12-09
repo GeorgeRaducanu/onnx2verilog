@@ -135,16 +135,15 @@ pub fn unary(
     for k in 0..numel {
         let v = read_f32(a.raw, k);
         let r = match op {
-            // Relu: NaN propagat; altfel max(0, x). Relu(-0) = -0 (ca ORT).
+            // Relu: NaN propagat; negativ nenul => +0; altfel neschimbat
+            // (păstrează ±0; ORT întoarce −0 pentru Relu(−0)).
             "Relu" => {
                 if v.is_nan() {
                     f32::from_bits(F32_CANON_NAN)
-                } else if v > 0.0 {
-                    v
-                } else if v == 0.0 {
-                    v // păstrează ±0 (ORT întoarce -0 pentru Relu(-0))
-                } else {
+                } else if v.is_sign_negative() && v != 0.0 {
                     0.0
+                } else {
+                    v
                 }
             }
             // Neg: flip bit de semn (inclusiv ±0, ±inf; NaN -> canonic).

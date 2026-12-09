@@ -6,3 +6,5 @@
 *.pyc
 __pycache__/
 models/
+fp_verify/*.txt
+fp_verify/sim_*
