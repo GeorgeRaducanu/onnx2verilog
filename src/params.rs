@@ -246,6 +246,16 @@ pub fn matmul(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
 
 /// Dispecerul: alege furnizorul de parametri după op.
 pub fn provide(graph: &Graph, node: &Node, _out_dtype: DType) -> Result<Vec<(String, i64)>> {
+    // Operatorii cuantizați au layout propriu; îi tratăm înaintea împărțirii
+    // float/int (nu se încadrează în ea).
+    match node.op_type.as_str() {
+        "MatMulInteger" => return matmul_integer(graph, node),
+        "QuantizeLinear" => return quantize_linear(graph, node),
+        "DequantizeLinear" => return dequantize_linear(graph, node),
+        "QLinearMatMul" => return qlinear_matmul(graph, node),
+        _ => {}
+    }
+
     let out_t = output(graph, node)?;
     let is_float = out_t.dtype.is_float()
         || (node.op_type == "Cast"
@@ -476,5 +486,165 @@ pub fn cast_fp_int(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
         ("NUMEL".into(), out_t.numel() as i64),
         ("AW_IN0".into(), addr_width(a.numel()) as i64),
         ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
+    ])
+}
+
+/// Parametrii `MatMulInteger` (modul `o2v_matmulinteger`).
+/// Intrări: in0=A, in1=B, in2=a_zp?, in3=b_zp?.
+pub fn matmul_integer(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
+    let ins = inputs(node, 2)?;
+    let a = tensor(graph, ins[0], node)?;
+    let b = tensor(graph, ins[1], node)?;
+    let out_t = output(graph, node)?;
+    if a.shape.len() != 2 || b.shape.len() != 2 {
+        return Err(Error::Shape {
+            op: "MatMulInteger".into(),
+            node: node.name.clone(),
+            msg: format!("rank 2 cerut, am {:?} x {:?}", a.shape, b.shape),
+        });
+    }
+    let (m, ka) = (a.shape[0], a.shape[1]);
+    let (kb, n) = (b.shape[0], b.shape[1]);
+    if ka != kb {
+        return Err(Error::Shape {
+            op: "MatMulInteger".into(),
+            node: node.name.clone(),
+            msg: format!("K incompatibil: {:?} x {:?}", a.shape, b.shape),
+        });
+    }
+    let has_azp = ins.len() >= 3;
+    let has_bzp = ins.len() >= 4;
+    let azp_numel = if has_azp {
+        tensor(graph, ins[2], node)?.numel()
+    } else {
+        1
+    };
+    let bzp_numel = if has_bzp {
+        tensor(graph, ins[3], node)?.numel()
+    } else {
+        1
+    };
+    Ok(vec![
+        ("M".into(), m as i64),
+        ("N".into(), n as i64),
+        ("K".into(), ka as i64),
+        ("A_SGN".into(), i64::from(a.dtype.is_signed_int())),
+        ("B_SGN".into(), i64::from(b.dtype.is_signed_int())),
+        ("HAS_AZP".into(), i64::from(has_azp)),
+        ("HAS_BZP".into(), i64::from(has_bzp)),
+        ("W_A".into(), a.dtype.bits() as i64),
+        ("W_B".into(), b.dtype.bits() as i64),
+        ("W_OUT".into(), out_t.dtype.bits() as i64),
+        ("AW_IN0".into(), addr_width(a.numel()) as i64),
+        ("AW_IN1".into(), addr_width(b.numel()) as i64),
+        ("AW_IN2".into(), addr_width(azp_numel) as i64),
+        ("AW_IN3".into(), addr_width(bzp_numel) as i64),
+        ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
+        ("NUMEL".into(), out_t.numel() as i64),
+    ])
+}
+
+/// Parametrii `QuantizeLinear` (modul `o2v_quantize_linear`).
+/// Intrări: in0=x(f32), in1=y_scale(f32), in2=y_zp?(int).
+pub fn quantize_linear(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
+    let ins = inputs(node, 2)?;
+    let x = tensor(graph, ins[0], node)?;
+    let scale = tensor(graph, ins[1], node)?;
+    let out_t = output(graph, node)?;
+    let has_zp = ins.len() >= 3;
+    let zp_numel = if has_zp {
+        tensor(graph, ins[2], node)?.numel()
+    } else {
+        1
+    };
+    Ok(vec![
+        ("EXP".into(), 8),
+        ("MAN".into(), 23),
+        ("OUT_W".into(), out_t.dtype.bits() as i64),
+        ("OUT_SGN".into(), i64::from(out_t.dtype.is_signed_int())),
+        ("HAS_ZP".into(), i64::from(has_zp)),
+        ("NUMEL".into(), out_t.numel() as i64),
+        ("AW_IN0".into(), addr_width(x.numel()) as i64),
+        ("AW_IN1".into(), addr_width(scale.numel()) as i64),
+        ("AW_IN2".into(), addr_width(zp_numel) as i64),
+        ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
+    ])
+}
+
+/// Parametrii `DequantizeLinear` (modul `o2v_dequantize_linear`).
+/// Intrări: in0=x(int), in1=x_scale(f32), in2=x_zp?(int).
+pub fn dequantize_linear(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
+    let ins = inputs(node, 2)?;
+    let x = tensor(graph, ins[0], node)?;
+    let scale = tensor(graph, ins[1], node)?;
+    let out_t = output(graph, node)?;
+    let has_zp = ins.len() >= 3;
+    let zp_numel = if has_zp {
+        tensor(graph, ins[2], node)?.numel()
+    } else {
+        1
+    };
+    Ok(vec![
+        ("EXP".into(), 8),
+        ("MAN".into(), 23),
+        ("IN_W".into(), x.dtype.bits() as i64),
+        ("IN_SGN".into(), i64::from(x.dtype.is_signed_int())),
+        ("HAS_ZP".into(), i64::from(has_zp)),
+        ("NUMEL".into(), out_t.numel() as i64),
+        ("AW_IN0".into(), addr_width(x.numel()) as i64),
+        ("AW_IN1".into(), addr_width(scale.numel()) as i64),
+        ("AW_IN2".into(), addr_width(zp_numel) as i64),
+        ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
+    ])
+}
+
+/// Parametrii `QLinearMatMul` (modul `o2v_qlinear_matmul`).
+/// Intrări: in0=a, in1=a_scale, in2=a_zp, in3=b, in4=b_scale, in5=b_zp,
+/// in6=y_scale, in7=y_zp (toate prezente).
+pub fn qlinear_matmul(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
+    let ins = inputs(node, 8)?;
+    let a = tensor(graph, ins[0], node)?;
+    let a_scale = tensor(graph, ins[1], node)?;
+    let a_zp = tensor(graph, ins[2], node)?;
+    let b = tensor(graph, ins[3], node)?;
+    let b_scale = tensor(graph, ins[4], node)?;
+    let b_zp = tensor(graph, ins[5], node)?;
+    let y_scale = tensor(graph, ins[6], node)?;
+    let y_zp = tensor(graph, ins[7], node)?;
+    let out_t = output(graph, node)?;
+    if a.shape.len() != 2 || b.shape.len() != 2 {
+        return Err(Error::Shape {
+            op: "QLinearMatMul".into(),
+            node: node.name.clone(),
+            msg: format!("rank 2 cerut, am {:?} x {:?}", a.shape, b.shape),
+        });
+    }
+    let (m, ka) = (a.shape[0], a.shape[1]);
+    let (kb, n) = (b.shape[0], b.shape[1]);
+    if ka != kb {
+        return Err(Error::Shape {
+            op: "QLinearMatMul".into(),
+            node: node.name.clone(),
+            msg: format!("K incompatibil: {:?} x {:?}", a.shape, b.shape),
+        });
+    }
+    Ok(vec![
+        ("M".into(), m as i64),
+        ("N".into(), n as i64),
+        ("K".into(), ka as i64),
+        ("A_SGN".into(), i64::from(a.dtype.is_signed_int())),
+        ("B_SGN".into(), i64::from(b.dtype.is_signed_int())),
+        ("Y_SGN".into(), i64::from(out_t.dtype.is_signed_int())),
+        ("Y_W".into(), out_t.dtype.bits() as i64),
+        ("AW_IN0".into(), addr_width(a.numel()) as i64),
+        ("AW_IN1".into(), addr_width(a_scale.numel()) as i64),
+        ("AW_IN2".into(), addr_width(a_zp.numel()) as i64),
+        ("AW_IN3".into(), addr_width(b.numel()) as i64),
+        ("AW_IN4".into(), addr_width(b_scale.numel()) as i64),
+        ("AW_IN5".into(), addr_width(b_zp.numel()) as i64),
+        ("AW_IN6".into(), addr_width(y_scale.numel()) as i64),
+        ("AW_IN7".into(), addr_width(y_zp.numel()) as i64),
+        ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
+        ("NUMEL".into(), out_t.numel() as i64),
     ])
 }

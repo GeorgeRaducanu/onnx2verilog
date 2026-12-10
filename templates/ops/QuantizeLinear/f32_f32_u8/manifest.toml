@@ -1,0 +1,10 @@
+op      = "QuantizeLinear"
+sig     = "f32,f32,u8->u8"
+module  = "o2v_quantize_linear"
+deps    = ["lib/o2v_quantize_linear.v", "lib/o2v_fp_div.v", "lib/o2v_fp_to_int_rne.v"]
+inputs  = 3
+params  = []
+class   = "R"
+opset   = [10, 20]
+special = false
+status  = "ready"

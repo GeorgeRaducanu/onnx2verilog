@@ -1,0 +1,10 @@
+op      = "DequantizeLinear"
+sig     = "u8,f32,u8->f32"
+module  = "o2v_dequantize_linear"
+deps    = ["lib/o2v_dequantize_linear.v", "lib/o2v_fp_add.v", "lib/o2v_fp_mul.v", "lib/o2v_int_to_fp.v"]
+inputs  = 3
+params  = []
+class   = "E"
+opset   = [10, 20]
+special = false
+status  = "ready"

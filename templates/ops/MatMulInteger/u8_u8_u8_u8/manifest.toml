@@ -1,0 +1,10 @@
+op      = "MatMulInteger"
+sig     = "u8,u8,u8,u8->i32"
+module  = "o2v_matmulinteger"
+deps    = ["lib/o2v_matmulinteger.v"]
+inputs  = 4
+params  = []
+class   = "R"
+opset   = [10, 20]
+special = false
+status  = "ready"

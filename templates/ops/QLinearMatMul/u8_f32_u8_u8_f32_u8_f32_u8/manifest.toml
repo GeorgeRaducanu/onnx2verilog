@@ -1,0 +1,10 @@
+op      = "QLinearMatMul"
+sig     = "u8,f32,u8,u8,f32,u8,f32,u8->u8"
+module  = "o2v_qlinear_matmul"
+deps    = ["lib/o2v_qlinear_matmul.v", "lib/o2v_fp_div.v", "lib/o2v_fp_mul.v", "lib/o2v_fp_to_int_rne.v", "lib/o2v_int_to_fp.v"]
+inputs  = 8
+params  = []
+class   = "R"
+opset   = [10, 20]
+special = false
+status  = "ready"

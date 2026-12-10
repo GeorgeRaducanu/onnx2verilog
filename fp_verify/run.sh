@@ -6,6 +6,12 @@
 #   run.sh widen|narrow <f16|bf16> [N]
 #   run.sh accmm     <f16|bf16> [cases] [M N K]
 #   run.sh accgemm   <f16|bf16> [cases] [M N K]
+#   # --- M4 (întregi cuantizați) ---
+#   run.sh div       [N]                # împărțire f32 bit-exact (nucleul cheie)
+#   run.sh mmint     [cases] [M N K]    # MatMulInteger (uint8, ambele zp)
+#   run.sh quant     [N]                # QuantizeLinear (uint8, cu zp)
+#   run.sh dequant   [N]                # DequantizeLinear (uint8, cu zp)
+#   run.sh qlmm      [cases] [M N K]    # QLinearMatMul (toate uint8)
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
@@ -17,7 +23,7 @@ emp() { case "$1" in
     f32) echo "8 23";; f64) echo "11 52";; f16) echo "5 10";; bf16) echo "8 7";;
     *) echo "dtype necunoscut: $1" >&2; exit 2;; esac; }
 
-CMD="${1:?dă: add|mul|cast|widen|narrow|accmm|accgemm}"
+CMD="${1:?dă: add|mul|cast|widen|narrow|accmm|accgemm|div|mmint|quant|dequant|qlmm}"
 case "$CMD" in
   add|mul)
     DT="${2:-f32}"; N="${3:-300000}"
@@ -74,6 +80,50 @@ case "$CMD" in
       "$LIB/o2v_fp_gemm_acc.v" "$LIB/o2v_fp_widen.v" "$LIB/o2v_fp_narrow.v" \
       "$LIB/o2v_fp_mul.v" "$LIB/o2v_fp_add.v"
     vvp sim_accgemm; rm -f sim_accgemm
+    ;;
+  # -------------------- M4: operatori întregi cuantizați --------------------
+  div)
+    N="${2:-300000}"
+    "$PY" gen_div.py --n "$N" --out v_div.txt
+    iverilog -g2001 -o sim_div -DEXP=8 -DMAN=23 -DVECFILE=\"v_div.txt\" \
+      tb_fp_div.v "$LIB/o2v_fp_div.v"
+    vvp sim_div; rm -f sim_div
+    ;;
+  mmint)
+    CASES="${2:-300}"; MM="${3:-3}"; NN="${4:-3}"; KK="${5:-8}"
+    "$PY" gen_mmint.py --cases "$CASES" --M "$MM" --N "$NN" --K "$KK" \
+      --a-sgn 0 --b-sgn 0 --has-azp 1 --has-bzp 1 --out mmint.txt
+    iverilog -g2001 -o sim_mmint -DMDIM=$MM -DNDIM=$NN -DKDIM=$KK \
+      -DASGN=0 -DBSGN=0 -DHASAZP=1 -DHASBZP=1 -DVECFILE=\"mmint.txt\" \
+      tb_mmint.v "$LIB/o2v_matmulinteger.v"
+    vvp sim_mmint; rm -f sim_mmint
+    ;;
+  quant)
+    N="${2:-100000}"
+    "$PY" gen_quant.py --n "$N" --out-w 8 --signed 0 --has-zp 1 --out quant.txt
+    iverilog -g2001 -o sim_quant -DOUTW=8 -DOUTSGN=0 -DHASZP=1 -DNUMEL=$N \
+      -DVECFILE=\"quant.txt\" tb_quant.v \
+      "$LIB/o2v_quantize_linear.v" "$LIB/o2v_fp_div.v" "$LIB/o2v_fp_to_int_rne.v"
+    vvp sim_quant; rm -f sim_quant
+    ;;
+  dequant)
+    N="${2:-100000}"
+    "$PY" gen_dequant.py --n "$N" --in-w 8 --signed 0 --has-zp 1 --out dequant.txt
+    iverilog -g2001 -o sim_dequant -DINW=8 -DINSGN=0 -DHASZP=1 -DNUMEL=$N \
+      -DVECFILE=\"dequant.txt\" tb_dequant.v \
+      "$LIB/o2v_dequantize_linear.v" "$LIB/o2v_int_to_fp.v" \
+      "$LIB/o2v_fp_add.v" "$LIB/o2v_fp_mul.v"
+    vvp sim_dequant; rm -f sim_dequant
+    ;;
+  qlmm)
+    CASES="${2:-300}"; MM="${3:-3}"; NN="${4:-3}"; KK="${5:-8}"
+    "$PY" gen_qlmm.py --cases "$CASES" --M "$MM" --N "$NN" --K "$KK" \
+      --a-sgn 0 --b-sgn 0 --y-sgn 0 --y-w 8 --out qlmm.txt
+    iverilog -g2001 -o sim_qlmm -DMDIM=$MM -DNDIM=$NN -DKDIM=$KK \
+      -DASGN=0 -DBSGN=0 -DYSGN=0 -DYW=8 -DVECFILE=\"qlmm.txt\" tb_qlmm.v \
+      "$LIB/o2v_qlinear_matmul.v" "$LIB/o2v_int_to_fp.v" "$LIB/o2v_fp_mul.v" \
+      "$LIB/o2v_fp_div.v" "$LIB/o2v_fp_to_int_rne.v"
+    vvp sim_qlmm; rm -f sim_qlmm
     ;;
   *) echo "comandă necunoscută: $CMD" >&2; exit 2;;
 esac

@@ -9,6 +9,8 @@ Starea template-urilor și a milestone-urilor. `ready` / `stub` / cunoscut-defec
 | M0 (schelet cap-coadă) | ready — GATE m0 PASS |
 | M1 (grafuri generale + întregi) | ready — GATE m1 PASS |
 | M2 (float32) | ready — GATE m2 PASS |
+| M3 (f64/bf16/f16) | ready — GATE m3 PASS |
+| M4 (cuantizare: MatMulInteger/QuantizeLinear/DequantizeLinear/QLinearMatMul) | ready — GATE m4 PASS |
 
 ## Template-uri
 
@@ -23,6 +25,14 @@ Starea template-urilor și a milestone-urilor. `ready` / `stub` / cunoscut-defec
 | MatMul | f32 | ready | R | o2v_fp_matmul (mul+add rotunjite separat) |
 | Gemm | f32 | ready | R | o2v_fp_gemm (alpha/beta/transA/transB/bias opțional) |
 | Cast | f32<->i32/i64 | ready | E | o2v_cast_fp_int (trunchiere/RNE, saturare) |
+| Add/Sub/Mul/Max/Min/Relu/Neg/Abs | f64/bf16/f16 | ready | E | nuclee generice EXP/MAN; f16/bf16 = round-once(f32 op) |
+| MatMul/Gemm | f64 | ready | R | nuclee native (acc = f64) |
+| MatMul/Gemm | bf16/f16 | ready | R | o2v_fp_matmul_acc/gemm_acc (acc f32, o rotunjire finală) |
+| Cast | f64/f16/bf16 <-> int, float<->float | ready | E | o2v_cast_fp_int generalizat; rotunjire directă f64->f16/bf16 |
+| MatMulInteger | u8/i8 | ready | R | o2v_matmulinteger ((A-az)@(B-bz), int32) |
+| QuantizeLinear | f32->u8/i8 | ready | R | o2v_quantize_linear (sat(rne(x/scale)+zp)); o2v_fp_div |
+| DequantizeLinear | u8/i8/i32->f32 | ready | E | o2v_dequantize_linear ((x-zp)*scale) |
+| QLinearMatMul | u8/i8 | ready | R | o2v_qlinear_matmul (scale f32 stânga-dreapta, rne final) |
 | Identity/Reshape/Flatten/Squeeze/Unsqueeze/Dropout | orice | ready | — | alias, fără hardware |
 
 Toate cele 13 dtype-uri din §4 au transport (stocare + I/O) validat prin
@@ -30,7 +40,17 @@ lanțuri `Identity`.
 
 ## Cunoscut-defect / dezactivat
 
-(nimic încă)
+- **Intrări opționale interioare goale (limitare, nu defect activ):** pipeline-ul
+  (params.rs, refs, emitter) tratează intrările opționale drept prezente doar la
+  coadă — compactează lista cu `filter(!is_empty)`. ONNX permite legal o intrare
+  opțională interioară goală, ex. `MatMulInteger("A","B","","b_zp")` (a_zp absent,
+  b_zp prezent). Acolo, `b_zp` ar fi mapat greșit ca `a_zp`. ref/params/RTL sunt
+  consistente între ele (regula de aur RTL==ref ține, GATE trece), dar rezultatul
+  ar diferi de ORT. Niciun model M4 livrat nu folosește forma asta (toate dau
+  ambele zero-points / toate cele 8 intrări). De reparat prin maparea intrărilor
+  opționale după poziția originală în `node.inputs` (nu după lungimea compactată)
+  în params.rs + refs + emitter, înainte de a accepta modele cu opționale
+  interioare sărite. Semnalat la review-ul M4 (Rust).
 
 ## Note oracol
 

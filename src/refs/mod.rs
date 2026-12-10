@@ -6,6 +6,7 @@
 
 pub mod float;
 pub mod int;
+pub mod quant;
 
 use crate::dtype::DType;
 use crate::error::{Error, Result};
@@ -36,6 +37,17 @@ pub fn eval_node(
     inputs: &[RefInput],
     attrs: &std::collections::HashMap<String, Attribute>,
 ) -> Result<RefOutput> {
+    // Operatorii cuantizați au layout-uri proprii de intrare (scale/zero-point)
+    // și nu se încadrează în împărțirea float/int după dtype-ul de ieșire; îi
+    // tratăm explicit, înaintea dispecerului generic.
+    match op {
+        "MatMulInteger" => return quant::matmul_integer(out_dtype, out_shape, inputs),
+        "QuantizeLinear" => return quant::quantize_linear(out_dtype, out_shape, inputs),
+        "DequantizeLinear" => return quant::dequantize_linear(out_dtype, out_shape, inputs),
+        "QLinearMatMul" => return quant::qlinear_matmul(out_dtype, out_shape, inputs),
+        _ => {}
+    }
+
     // Alege familia (întreg vs float) după dtype-ul de ieșire, respectiv al
     // sursei pentru Cast (care poate schimba familia).
     let float_family = out_dtype.is_float()

@@ -395,6 +395,71 @@ def m3_mixed():
     return _finish(graph, "m3_mixed")
 
 
+def _u8(v):
+    return np.asarray(v).astype(np.uint8)
+
+
+def m4_matmulinteger():
+    """MatMulInteger uint8: Y = (A - az) @ (B - bz), int32. B/zp inițializeri."""
+    m, k, n = 2, 3, 4
+    rng = np.random.default_rng(31)
+    bw = rng.integers(0, 256, size=(k, n), dtype=np.int64).astype(np.uint8)
+    inits = [
+        helper.make_tensor("B", TensorProto.UINT8, [k, n],
+                           vals=bw.tobytes(), raw=True),
+        helper.make_tensor("az", TensorProto.UINT8, [], vals=_u8(5).tobytes(), raw=True),
+        helper.make_tensor("bz", TensorProto.UINT8, [], vals=_u8(7).tobytes(), raw=True),
+    ]
+    a = helper.make_tensor_value_info("A", TensorProto.UINT8, [m, k])
+    y = helper.make_tensor_value_info("Y", TensorProto.INT32, [m, n])
+    nodes = [helper.make_node("MatMulInteger", ["A", "B", "az", "bz"], ["Y"],
+                              name="mmi0")]
+    graph = helper.make_graph(nodes, "m4_matmulinteger", [a], [y], initializer=inits)
+    return _finish(graph, "m4_matmulinteger")
+
+
+def m4_qdq_chain():
+    """QuantizeLinear apoi DequantizeLinear: float -> uint8 -> float."""
+    f = lambda v, dt: np.asarray(v, dt)
+    inits = [
+        helper.make_tensor("sc", TensorProto.FLOAT, [], vals=f(0.05, np.float32).tobytes(), raw=True),
+        helper.make_tensor("zp", TensorProto.UINT8, [], vals=_u8(128).tobytes(), raw=True),
+    ]
+    x = helper.make_tensor_value_info("X", TensorProto.FLOAT, [1, 8])
+    q = helper.make_tensor_value_info("Q", TensorProto.UINT8, [1, 8])
+    y = helper.make_tensor_value_info("Y", TensorProto.FLOAT, [1, 8])
+    nodes = [
+        helper.make_node("QuantizeLinear", ["X", "sc", "zp"], ["Q"], name="q0"),
+        helper.make_node("DequantizeLinear", ["Q", "sc", "zp"], ["Y"], name="dq0"),
+    ]
+    graph = helper.make_graph(nodes, "m4_qdq_chain", [x], [q, y], initializer=inits)
+    return _finish(graph, "m4_qdq_chain")
+
+
+def m4_qlinear_mlp():
+    """QLinearMatMul uint8: produs scalar cuantizat end-to-end."""
+    f = lambda v, dt: np.asarray(v, dt)
+    m, k, n = 2, 4, 3
+    rng = np.random.default_rng(37)
+    bw = rng.integers(0, 256, size=(k, n), dtype=np.int64).astype(np.uint8)
+    inits = [
+        helper.make_tensor("sA", TensorProto.FLOAT, [], vals=f(0.02, np.float32).tobytes(), raw=True),
+        helper.make_tensor("zA", TensorProto.UINT8, [], vals=_u8(5).tobytes(), raw=True),
+        helper.make_tensor("B", TensorProto.UINT8, [k, n], vals=bw.tobytes(), raw=True),
+        helper.make_tensor("sB", TensorProto.FLOAT, [], vals=f(0.03, np.float32).tobytes(), raw=True),
+        helper.make_tensor("zB", TensorProto.UINT8, [], vals=_u8(7).tobytes(), raw=True),
+        helper.make_tensor("sY", TensorProto.FLOAT, [], vals=f(0.1, np.float32).tobytes(), raw=True),
+        helper.make_tensor("zY", TensorProto.UINT8, [], vals=_u8(50).tobytes(), raw=True),
+    ]
+    a = helper.make_tensor_value_info("A", TensorProto.UINT8, [m, k])
+    y = helper.make_tensor_value_info("Y", TensorProto.UINT8, [m, n])
+    nodes = [helper.make_node(
+        "QLinearMatMul",
+        ["A", "sA", "zA", "B", "sB", "zB", "sY", "zY"], ["Y"], name="qlmm0")]
+    graph = helper.make_graph(nodes, "m4_qlinear_mlp", [a], [y], initializer=inits)
+    return _finish(graph, "m4_qlinear_mlp")
+
+
 MODELS = {
     "m0_add_relu": m0_add_relu,
     "m1_mlp_i32": m1_mlp_i32,
@@ -412,6 +477,9 @@ MODELS = {
     "m3_mlp_f64": m3_mlp_f64,
     "m3_mlp_bf16": m3_mlp_bf16,
     "m3_mixed": m3_mixed,
+    "m4_matmulinteger": m4_matmulinteger,
+    "m4_qdq_chain": m4_qdq_chain,
+    "m4_qlinear_mlp": m4_qlinear_mlp,
 }
 for _dt in ["f32", "f64", "f16", "bf16", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bool"]:
     MODELS[f"m1_identity_{_dt}"] = _make_identity(_dt)

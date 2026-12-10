@@ -187,9 +187,126 @@ pub fn check_node(graph: &Graph, node: &Node) -> Result<()> {
             }
             Ok(())
         }
+        "MatMulInteger" | "QLinearMatMul" => {
+            let non_empty: Vec<&String> = node.inputs.iter().filter(|s| !s.is_empty()).collect();
+            let is_q = node.op_type == "QLinearMatMul";
+            // Ordinea intrărilor: MatMulInteger A,B[,a_zp][,b_zp];
+            // QLinearMatMul a,a_scale,a_zp,b,b_scale,b_zp,y_scale,y_zp.
+            let (a_name, b_name) = if is_q {
+                if non_empty.len() < 8 {
+                    return Err(Error::Shape {
+                        op: node.op_type.clone(),
+                        node: node.name.clone(),
+                        msg: format!("QLinearMatMul: aștept 8 intrări, am {}", non_empty.len()),
+                    });
+                }
+                (non_empty[0], non_empty[3])
+            } else {
+                if non_empty.len() < 2 {
+                    return Err(Error::Shape {
+                        op: node.op_type.clone(),
+                        node: node.name.clone(),
+                        msg: format!("MatMulInteger: aștept ≥2 intrări, am {}", non_empty.len()),
+                    });
+                }
+                (non_empty[0], non_empty[1])
+            };
+            if let (Some(a), Some(b)) = (shape_of(a_name), shape_of(b_name)) {
+                if a.len() != 2 || b.len() != 2 {
+                    return Err(Error::Shape {
+                        op: node.op_type.clone(),
+                        node: node.name.clone(),
+                        msg: format!("rank 2 cerut în v0.1, am {a:?} x {b:?}"),
+                    });
+                }
+                if a[1] != b[0] {
+                    return Err(Error::Shape {
+                        op: node.op_type.clone(),
+                        node: node.name.clone(),
+                        msg: format!("K incompatibil: {a:?} x {b:?}"),
+                    });
+                }
+                if let Some(out) = shape_of(&node.outputs[0]) {
+                    let want = [a[0], b[1]];
+                    if out != want {
+                        return Err(Error::Shape {
+                            op: node.op_type.clone(),
+                            node: node.name.clone(),
+                            msg: format!("ieșire {out:?} ≠ {want:?}"),
+                        });
+                    }
+                }
+            }
+            // Scalarii scale/zero-point (1 element) în v0.1 (fără per-axis).
+            if is_q {
+                check_scalar(node, shape_of(non_empty[1]), "a_scale")?;
+                check_scalar(node, shape_of(non_empty[2]), "a_zp")?;
+                check_scalar(node, shape_of(non_empty[4]), "b_scale")?;
+                check_scalar(node, shape_of(non_empty[5]), "b_zp")?;
+                check_scalar(node, shape_of(non_empty[6]), "y_scale")?;
+                check_scalar(node, shape_of(non_empty[7]), "y_zp")?;
+            } else {
+                if let Some(az) = non_empty.get(2) {
+                    check_scalar(node, shape_of(az), "a_zp")?;
+                }
+                if let Some(bz) = non_empty.get(3) {
+                    check_scalar(node, shape_of(bz), "b_zp")?;
+                }
+            }
+            Ok(())
+        }
+        "QuantizeLinear" | "DequantizeLinear" => {
+            let non_empty: Vec<&String> = node.inputs.iter().filter(|s| !s.is_empty()).collect();
+            if non_empty.len() < 2 {
+                return Err(Error::Shape {
+                    op: node.op_type.clone(),
+                    node: node.name.clone(),
+                    msg: format!(
+                        "{}: aștept ≥2 intrări, am {}",
+                        node.op_type,
+                        non_empty.len()
+                    ),
+                });
+            }
+            // x și ieșirea au același shape.
+            if let (Some(x), Some(out)) = (shape_of(non_empty[0]), shape_of(&node.outputs[0])) {
+                if x != out {
+                    return Err(Error::Shape {
+                        op: node.op_type.clone(),
+                        node: node.name.clone(),
+                        msg: format!("ieșire {out:?} ≠ intrare {x:?}"),
+                    });
+                }
+            }
+            // scale scalar (per-tensor, nu per-axis în v0.1) și zero-point scalar.
+            check_scalar(node, shape_of(non_empty[1]), "scale")?;
+            if let Some(zp) = non_empty.get(2) {
+                check_scalar(node, shape_of(zp), "zero_point")?;
+            }
+            Ok(())
+        }
         // Operatori fără regulă încă: nu validăm shape-ul aici.
         _ => Ok(()),
     }
+}
+
+/// Verifică un scale/zero-point scalar (0-d sau 1 element). Eroare clară altfel.
+fn check_scalar(node: &Node, shape: Option<&[usize]>, role: &str) -> Result<()> {
+    if let Some(s) = shape {
+        if !is_scalar_shape(s) {
+            return Err(Error::Shape {
+                op: node.op_type.clone(),
+                node: node.name.clone(),
+                msg: format!("{role} trebuie scalar (0-d sau 1 element) în v0.1, am {s:?}"),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Shape-ul reprezintă un scalar per-tensor (0-d sau cu exact 1 element).
+fn is_scalar_shape(shape: &[usize]) -> bool {
+    shape.is_empty() || shape.iter().product::<usize>() == 1
 }
 
 /// Citește atributul de transpunere (transA/transB) al unui Gemm (0 implicit).
