@@ -23,7 +23,7 @@ fără aprobare.
 - **Latență:** nu se fixează. Contractul = handshake `start`/`done`. Ciclurile
   se raportează, nu se afirmă.
 - **Limbaj:** Rust stable, edition 2021, `thiserror` în lib, `anyhow` în `main`.
-- **Licență:** MIT OR Apache-2.0.
+- **Licență:** Apache-2.0.
 
 ## §4 Tipuri de date
 
