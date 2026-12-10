@@ -1,0 +1,10 @@
+op      = "Gemm"
+sig     = "bf16,bf16->bf16"
+module  = "o2v_fp_gemm_acc"
+deps    = ["lib/o2v_fp_add.v", "lib/o2v_fp_mul.v", "lib/o2v_fp_gemm_acc.v", "lib/o2v_fp_widen.v", "lib/o2v_fp_narrow.v"]
+inputs  = 3
+params  = []
+class   = "R"
+opset   = [7, 20]
+special = false
+status  = "ready"

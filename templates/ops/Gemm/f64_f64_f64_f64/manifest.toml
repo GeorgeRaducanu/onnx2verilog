@@ -1,0 +1,10 @@
+op      = "Gemm"
+sig     = "f64,f64,f64->f64"
+module  = "o2v_fp_gemm"
+deps    = ["lib/o2v_fp_add.v", "lib/o2v_fp_mul.v", "lib/o2v_fp_gemm.v"]
+inputs  = 3
+params  = []
+class   = "R"
+opset   = [7, 20]
+special = false
+status  = "ready"

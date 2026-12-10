@@ -1,32 +1,42 @@
-// Harness de verificare pentru o2v_fp_add (f32). Verilog-2001.
-// Citește vectors_add.txt (linii: a b y_expected, hex pe 8 cifre).
+// Harness de verificare pentru o2v_fp_add. Verilog-2001. Parametric EXP/MAN.
+// Citește VECFILE (linii: a b y_expected, hex de lățimea cuvântului).
 // Compară bit-exact ieșirea nucleului cu y_expected.
 `timescale 1ns/1ps
+`ifndef EXP
+`define EXP 8
+`endif
+`ifndef MAN
+`define MAN 23
+`endif
+`ifndef VECFILE
+`define VECFILE "vectors_add.txt"
+`endif
 module tb_fp_add;
-    reg  [31:0] a, b;
-    wire [31:0] y;
+    localparam W = `EXP + `MAN + 1;
+    reg  [W-1:0] a, b;
+    wire [W-1:0] y;
 
-    o2v_fp_add #(.EXP(8), .MAN(23)) dut (.a(a), .b(b), .y(y));
+    o2v_fp_add #(.EXP(`EXP), .MAN(`MAN)) dut (.a(a), .b(b), .y(y));
 
     integer fd, r, errors, total, first_bad;
-    reg [31:0] exp;
-    reg [8*64:1] line;
+    reg [63:0] av, bv, ev;
 
     initial begin
         errors = 0; total = 0; first_bad = -1;
-        fd = $fopen("vectors_add.txt", "r");
-        if (fd == 0) begin $display("NU pot deschide vectors_add.txt"); $finish; end
+        fd = $fopen(`VECFILE, "r");
+        if (fd == 0) begin $display("NU pot deschide %s", `VECFILE); $finish; end
         while (!$feof(fd)) begin
-            r = $fscanf(fd, "%h %h %h\n", a, b, exp);
+            r = $fscanf(fd, "%h %h %h\n", av, bv, ev);
             if (r == 3) begin
+                a = av[W-1:0]; b = bv[W-1:0];
                 #1;
                 total = total + 1;
-                if (y !== exp) begin
+                if (y !== ev[W-1:0]) begin
                     errors = errors + 1;
                     if (first_bad == -1) begin
                         first_bad = total;
-                        $display("MISMATCH #%0d a=%08h b=%08h got=%08h exp=%08h",
-                                 total, a, b, y, exp);
+                        $display("MISMATCH #%0d a=%h b=%h got=%h exp=%h",
+                                 total, av, bv, y, ev[W-1:0]);
                     end
                 end
             end

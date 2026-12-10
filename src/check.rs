@@ -207,14 +207,7 @@ fn float_tol(dtype: &str, class_r: bool) -> (f64, f64) {
 /// Compară două cuvinte hex conform descriptorului unei ieșiri.
 fn values_match(r: &str, e: &str, m: &OutMeta) -> bool {
     match m.dtype.as_str() {
-        "f32" => f32_match(r, e, m.class == "E"),
-        "f64" | "f16" | "bf16" => {
-            // Nefolosit în M2 (doar f32), dar tratat pentru viitor: comparație
-            // bit-exact (clasa E) sau egalitate numerică (R/T) — M3 le rafinează.
-            let nr = u64::from_str_radix(r, 16).ok();
-            let ne = u64::from_str_radix(e, 16).ok();
-            matches!((nr, ne), (Some(a), Some(b)) if a == b)
-        }
+        "f32" | "f64" | "f16" | "bf16" => float_match(&m.dtype, r, e, m.class == "E"),
         // Întregi: exact pentru E; ±lsb pentru R/T.
         _ => {
             let nr = u64::from_str_radix(r, 16).ok();
@@ -233,19 +226,49 @@ fn values_match(r: &str, e: &str, m: &OutMeta) -> bool {
     }
 }
 
-/// Compară două cuvinte hex f32 (8 cifre). Clasa E: NaN==NaN, ±0==±0, altfel biți
-/// egali. Clasa R/T: în plus, egalitate numerică în toleranța f32.
-fn f32_match(r: &str, e: &str, exact: bool) -> bool {
-    let (br, be) = match (u32::from_str_radix(r, 16), u32::from_str_radix(e, 16)) {
-        (Ok(a), Ok(b)) => (a, b),
-        _ => return false,
+/// Compară două cuvinte hex float, width-aware (f32=8 cifre, f64=16, f16/bf16=4).
+/// Clasa E: NaN==NaN, ±0==±0, altfel biți egali. Clasa R/T: în plus, egalitate
+/// numerică în toleranța dtype-ului. Valoarea se reconstruiește în f64 pentru
+/// comparație (f16/bf16 prin lărgire exactă din `refs::float`).
+fn float_match(dtype: &str, r: &str, e: &str, exact: bool) -> bool {
+    // Reconstruiește (valoarea f64, este_nan) din reprezentarea hex a dtype-ului.
+    let decode = |s: &str| -> Option<(f64, bool, u64)> {
+        match dtype {
+            "f32" => {
+                let bits = u32::from_str_radix(s, 16).ok()?;
+                let v = f32::from_bits(bits);
+                Some((v as f64, v.is_nan(), u64::from(bits)))
+            }
+            "f64" => {
+                let bits = u64::from_str_radix(s, 16).ok()?;
+                let v = f64::from_bits(bits);
+                Some((v, v.is_nan(), bits))
+            }
+            "f16" => {
+                let bits = u16::from_str_radix(s, 16).ok()?;
+                let v = crate::refs::float::f16_to_f32(bits);
+                Some((v as f64, v.is_nan(), u64::from(bits)))
+            }
+            "bf16" => {
+                let bits = u16::from_str_radix(s, 16).ok()?;
+                let v = crate::refs::float::bf16_to_f32(bits);
+                Some((v as f64, v.is_nan(), u64::from(bits)))
+            }
+            _ => None,
+        }
     };
-    let fr = f32::from_bits(br);
-    let fe = f32::from_bits(be);
-    if fr.is_nan() && fe.is_nan() {
+    let (fr, nr, br) = match decode(r) {
+        Some(t) => t,
+        None => return false,
+    };
+    let (fe, ne, be) = match decode(e) {
+        Some(t) => t,
+        None => return false,
+    };
+    if nr && ne {
         return true;
     }
-    if fr.is_nan() != fe.is_nan() {
+    if nr != ne {
         return false;
     }
     if br == be {
@@ -260,12 +283,11 @@ fn f32_match(r: &str, e: &str, exact: bool) -> bool {
         return false;
     }
     // Clasa R/T: toleranță mai largă (reduceri).
-    let (rtol, atol) = float_tol("f32", true);
-    let (a, b) = (fr as f64, fe as f64);
-    if a.is_infinite() || b.is_infinite() {
-        return a == b;
+    let (rtol, atol) = float_tol(dtype, true);
+    if fr.is_infinite() || fe.is_infinite() {
+        return fr == fe;
     }
-    (a - b).abs() <= atol + rtol * b.abs()
+    (fr - fe).abs() <= atol + rtol * fe.abs()
 }
 
 /// Rezultatul comparației per-nod.

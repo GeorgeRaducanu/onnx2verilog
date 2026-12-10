@@ -1,14 +1,22 @@
 // Verifică datapath-ul combinațional din o2v_cast_fp_int față de numpy/Rust.
-// Citește cast_<dir>.txt: linii "in expected" (hex). Pentru DIR=0 (f32->int)
-// citește dut.int_out; pentru DIR=1 (int->f32) citește dut.f_out[31:0].
+// Citește cast_<dir>.txt: linii "in expected" (hex). Pentru DIR=0 (float->int)
+// citește dut.int_out; pentru DIR=1 (int->float) citește dut.f_out.
+// Parametric în EXP/MAN prin -DEXP= -DMAN= (implicit f32).
 `timescale 1ns/1ps
+`ifndef EXP
+`define EXP 8
+`endif
+`ifndef MAN
+`define MAN 23
+`endif
 module tb_cast;
+    localparam FW = `EXP + `MAN + 1;
     reg  [63:0] inw;
     wire [63:0] ir = inw;
 
     // Instanțiem pe lățimea maximă (64) pentru a acoperi i64.
-    o2v_cast_fp_int #(.DIR(`DIR), .INT_W(`INTW), .INT_SGN(`SGN),
-        .W_IN(`WIN), .W_OUT(`WOUT), .NUMEL(1)) dut (
+    o2v_cast_fp_int #(.EXP(`EXP), .MAN(`MAN), .DIR(`DIR), .INT_W(`INTW),
+        .INT_SGN(`SGN), .W_IN(`WIN), .W_OUT(`WOUT), .NUMEL(1)) dut (
         .clk(1'b0), .rst_n(1'b1), .start(1'b0),
         .done(), .in0_addr(), .in0_rdata(ir[`WIN-1:0]),
         .out_addr(), .out_wdata(), .out_we());
@@ -25,7 +33,7 @@ module tb_cast;
                 inw = in_v;
                 #1;
                 if (`DIR == 0) got_v = {{(64-`WOUT){1'b0}}, dut.int_out};
-                else           got_v = {32'd0, dut.f_out};
+                else           got_v = {{(64-FW){1'b0}}, dut.f_out};
                 total = total + 1;
                 if (got_v[`WOUT-1:0] !== exp_v[`WOUT-1:0]) begin
                     errors = errors + 1;

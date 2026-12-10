@@ -445,22 +445,29 @@ pub fn cast_fp_int(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
     let ins = inputs(node, 1)?;
     let out_t = output(graph, node)?;
     let a = tensor(graph, ins[0], node)?;
-    let (dir, int_bits, int_sgn) = if a.dtype.is_float() {
-        // f32 -> int
+    // Latura float a cast-ului dă (EXP, MAN); cealaltă e întreagă.
+    let (dir, int_bits, int_sgn, float_dtype) = if a.dtype.is_float() {
+        // float -> int
         (
             0i64,
             out_t.dtype.bits() as i64,
             i64::from(out_t.dtype.is_signed_int()),
+            a.dtype,
         )
     } else {
-        // int -> f32
+        // int -> float
         (
             1i64,
             a.dtype.bits() as i64,
             i64::from(a.dtype.is_signed_int()),
+            out_t.dtype,
         )
     };
+    let (exp, man) = float_exp_man(float_dtype)
+        .ok_or_else(|| Error::Unsupported(format!("cast_fp_int dtype {}", float_dtype.name())))?;
     Ok(vec![
+        ("EXP".into(), exp),
+        ("MAN".into(), man),
         ("DIR".into(), dir),
         ("INT_W".into(), int_bits),
         ("INT_SGN".into(), int_sgn),

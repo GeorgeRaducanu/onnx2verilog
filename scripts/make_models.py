@@ -306,6 +306,95 @@ def m2_cast_f32():
     return _finish(graph, "m2_cast_f32")
 
 
+def _mlp(name, onnx_dtype, np_build):
+    """MLP 2 straturi (MatMul + Add bias + Relu, x2) pentru un dtype float dat.
+
+    `np_build(arr)` convertește un np.float array la dtype-ul de stocare (ex.
+    ml_dtypes.bfloat16); folosit la inițializeri. Oglindă a m2_mlp_f32.
+    """
+    rng = np.random.default_rng(11)
+    din, dh, dout = 4, 6, 3
+    w1 = rng.standard_normal((din, dh))
+    b1 = rng.standard_normal((1, dh))
+    w2 = rng.standard_normal((dh, dout))
+    b2 = rng.standard_normal((1, dout))
+
+    def mk(tname, arr, shape):
+        a = np_build(arr)
+        return helper.make_tensor(tname, onnx_dtype, shape, vals=a.tobytes(), raw=True)
+
+    inits = [
+        mk("W1", w1, [din, dh]),
+        mk("B1", b1, [1, dh]),
+        mk("W2", w2, [dh, dout]),
+        mk("B2", b2, [1, dout]),
+    ]
+    x = helper.make_tensor_value_info("X", onnx_dtype, [1, din])
+    y = helper.make_tensor_value_info("Y", onnx_dtype, [1, dout])
+    nodes = [
+        helper.make_node("MatMul", ["X", "W1"], ["m1"], name="mm1"),
+        helper.make_node("Add", ["m1", "B1"], ["a1"], name="add1"),
+        helper.make_node("Relu", ["a1"], ["h1"], name="relu1"),
+        helper.make_node("MatMul", ["h1", "W2"], ["m2"], name="mm2"),
+        helper.make_node("Add", ["m2", "B2"], ["a2"], name="add2"),
+        helper.make_node("Relu", ["a2"], ["Y"], name="relu2"),
+    ]
+    graph = helper.make_graph(nodes, name, [x], [y], initializer=inits)
+    return _finish(graph, name)
+
+
+def _np_f64(arr):
+    return np.asarray(arr).astype(np.float64)
+
+
+def _np_f16(arr):
+    return np.asarray(arr).astype(np.float16)
+
+
+def _np_bf16(arr):
+    import ml_dtypes
+    return np.asarray(arr).astype(ml_dtypes.bfloat16)
+
+
+def m3_mlp_f64():
+    """MLP 2 straturi f64 (MatMul/Add/Relu) — acumulare nativă f64."""
+    return _mlp("m3_mlp_f64", TensorProto.DOUBLE, _np_f64)
+
+
+def m3_mlp_bf16():
+    """MLP 2 straturi bf16 — reducerile acumulează în f32, o rotunjire finală."""
+    return _mlp("m3_mlp_bf16", TensorProto.BFLOAT16, _np_bf16)
+
+
+def m3_mixed():
+    """Model f16: elementwise + Gemm + Cast f16<->i32, exersează calea f16 și
+    cast-ul FP generalizat."""
+    din, k, n = 3, 3, 2
+    rng = np.random.default_rng(23)
+    wb = rng.standard_normal((n, k)).astype(np.float16)
+    bias = rng.standard_normal((n,)).astype(np.float16)
+    inits = [
+        helper.make_tensor("Wb", TensorProto.FLOAT16, [n, k],
+                           vals=wb.tobytes(), raw=True),
+        helper.make_tensor("Bias", TensorProto.FLOAT16, [n],
+                           vals=bias.tobytes(), raw=True),
+    ]
+    x = helper.make_tensor_value_info("X", TensorProto.FLOAT16, [2, din])
+    # ieșiri: Y = Relu(Gemm) f16, Q = Cast(Y)->i32, R = Cast(Q)->f16
+    y = helper.make_tensor_value_info("Y", TensorProto.FLOAT16, [2, n])
+    q = helper.make_tensor_value_info("Q", TensorProto.INT32, [2, n])
+    r = helper.make_tensor_value_info("R", TensorProto.FLOAT16, [2, n])
+    nodes = [
+        helper.make_node("Gemm", ["X", "Wb", "Bias"], ["g"],
+                         name="gemm0", transB=1),
+        helper.make_node("Relu", ["g"], ["Y"], name="relu0"),
+        helper.make_node("Cast", ["Y"], ["Q"], name="c0", to=TensorProto.INT32),
+        helper.make_node("Cast", ["Q"], ["R"], name="c1", to=TensorProto.FLOAT16),
+    ]
+    graph = helper.make_graph(nodes, "m3_mixed", [x], [y, q, r], initializer=inits)
+    return _finish(graph, "m3_mixed")
+
+
 MODELS = {
     "m0_add_relu": m0_add_relu,
     "m1_mlp_i32": m1_mlp_i32,
@@ -320,6 +409,9 @@ MODELS = {
     "m2_mlp_f32": m2_mlp_f32,
     "m2_gemm_variants": m2_gemm_variants,
     "m2_cast_f32": m2_cast_f32,
+    "m3_mlp_f64": m3_mlp_f64,
+    "m3_mlp_bf16": m3_mlp_bf16,
+    "m3_mixed": m3_mixed,
 }
 for _dt in ["f32", "f64", "f16", "bf16", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bool"]:
     MODELS[f"m1_identity_{_dt}"] = _make_identity(_dt)

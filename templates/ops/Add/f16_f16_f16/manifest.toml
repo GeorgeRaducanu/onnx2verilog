@@ -1,0 +1,10 @@
+op      = "Add"
+sig     = "f16,f16->f16"
+module  = "o2v_fp_binary"
+deps    = ["lib/o2v_fp_add.v", "lib/o2v_fp_mul.v", "lib/o2v_fp_binary.v"]
+inputs  = 2
+params  = []
+class   = "E"
+opset   = [7, 20]
+special = false
+status  = "ready"

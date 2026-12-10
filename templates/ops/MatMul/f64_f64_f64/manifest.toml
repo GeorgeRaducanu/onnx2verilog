@@ -1,0 +1,10 @@
+op      = "MatMul"
+sig     = "f64,f64->f64"
+module  = "o2v_fp_matmul"
+deps    = ["lib/o2v_fp_add.v", "lib/o2v_fp_mul.v", "lib/o2v_fp_matmul.v"]
+inputs  = 2
+params  = []
+class   = "R"
+opset   = [7, 20]
+special = false
+status  = "ready"
