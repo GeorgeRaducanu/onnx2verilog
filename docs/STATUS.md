@@ -13,7 +13,7 @@ Starea template-urilor și a milestone-urilor. `ready` / `stub` / cunoscut-defec
 | M4 (cuantizare: MatMulInteger/QuantizeLinear/DequantizeLinear/QLinearMatMul) | ready — GATE m4 PASS |
 | M5 (infrastructură de acoperire) | ready — GATE m5 PASS (M5c blocat pe M7, vezi mai jos) |
 | M6 (mișcare de date) | ready — GATE m6 PASS (nucleu; backlog TopK + ops exotice, vezi mai jos) |
-| M7 (elementwise complet) | ready — GATE m7 PASS (clasa E: Div, comparații, logic, bitwise; transcendentele = stub → M7b, vezi mai jos) |
+| M7 (elementwise complet) | ready — GATE m7 PASS (clasa E + transcendente f32 Exp/Sigmoid/Tanh/Gelu/Reciprocal bit-exacte; restul → M7b) |
 
 ## Template-uri
 
@@ -137,25 +137,32 @@ nu în fișiere sidecar gitignorate — reproductibil în poartă/CI. Fix colate
 --frange 10`), `m4_qdq_chain` (`--frange 6`) nu mai depind de sidecaruri
 pierdute la un checkout curat.
 
-### M7b — transcendentele (stub, nu blochează milestone-ul; rule 3)
+### M7 — transcendente f32 (bit-exacte) + M7b (restul)
 
-`Exp`, `Sigmoid`, `Tanh` au **ref Rust** (`src/refs/transcendental.rs`, algoritm
-documentat: reducere de interval + Horner grad 6, validat ≤ 1e-5 rel față de
-libm), **RTL** (`templates/lib/o2v_exp.v`, `o2v_fp_activation.v`, compun nucleele
-IEEE o2v_fp_add/mul/div + conversii) și **manifeste** (`Exp/Sigmoid/Tanh`
-f32), dar marcate **`status = "stub"`**: RTL-ul NU e încă bit-exact cu ref-ul
-(238/1200 nepotriviri la o rulare de probă — divergență sistematică, probabil în
-reducerea de interval `round(x/ln2)` între `o2v_fp_to_int_rne` și ref, sau în
-construcția `2^k`). Compilatorul refuză curat `stub` (eroare `MissingTemplate`),
-nu emite RTL greșit. M7b: harness de fuzz dedicat (izolare `o2v_exp`, comparație
-op-cu-op a intermediarelor) până la bit-exact, apoi `ready` + fixtura
-`m7_activations_f32` (deja scrisă, Exp/Sigmoid/Tanh) intră în poartă.
+`Exp`, `Sigmoid`, `Tanh`, `Gelu` (aproximarea `tanh`), `Reciprocal` sunt
+**ready**, bit-exact RTL==ref și în toleranță față de ORT:
+- `src/refs/transcendental.rs` — un algoritm documentat per funcție în f32, cu
+  constante date ca biți f32 EXACȚI (`from_bits`), IDENTICE cu localparam-urile
+  din RTL. `exp`: reducere de interval `x=k·ln2+r` + Horner grad 6 pe `r`, scalat
+  cu `2^k`. `sigmoid`/`tanh`/`gelu` compun `exp`. `reciprocal`=`1/x` (exact).
+- RTL: `templates/lib/o2v_exp.v` (combinațional) + `o2v_fp_activation.v`
+  (OP 0..4), compun nucleele IEEE o2v_fp_add/mul/div + conversiile int↔fp.
+- **Lecție (fix bit-exact):** divergența inițială RTL vs ref (238/1200) a fost o
+  **constantă greșită în RTL** (C6 = 0.001 în loc de 1/720 = 0x3AB60B61), NU o
+  problemă de algoritm. Regula de aur pentru transcendente: constantele ref
+  (f32) și RTL (hex) trebuie să coincidă bit-cu-bit — verifică cu un script.
+- Fixturi în poartă (Verilator, fiindcă lanțul `exp` e un netlist combinațional
+  mare, lent în iverilog): `m7_activations_f32` (Exp/Sigmoid/Tanh), `m7_gelu`
+  (Gelu + Reciprocal). Toate PASS.
 
-**Alți transcendenți din planul M7 (neîncepuți, M7b):** `Log`, `Sin`/`Cos`/`Tan`,
-`Erf`, `Gelu`, `Mish`, `Pow`, `Sqrt`, `Reciprocal`, `Softplus`, și restul
-activărilor (Elu/Selu/Celu/LeakyRelu/PRelu/HardSigmoid/HardSwish/Clip/Sign/
-Floor/Ceil/Round/IsNaN/IsInf), binarele `Mod`/`BitShift`, variadicii
-`Sum`/`Mean`/`Max`/`Min`.
+**M7b — transcendente rămase (neîncepute):** `Log`, `Sin`/`Cos`/`Tan`, `Erf`
+(deblochează `Gelu` mod `none`/erf), `Mish`, `Pow` (= `exp(y·log x)`), `Sqrt`
+(prototip Newton-4 pe rsqrt validat ≤ 1.4e-7 rel; RTL de scris), `Softplus`
+(= `log(1+exp x)`), și activările piecewise (Elu/Selu/Celu/LeakyRelu/PRelu/
+HardSigmoid/HardSwish/Clip/Sign/Floor/Ceil/Round/IsNaN/IsInf), binarele
+`Mod`/`BitShift`, variadicii `Sum`/`Mean`/`Max`/`Min`. Rețeta e dovedită (vezi
+mai sus): nucleu polinomial/Newton + ref cu aceleași operații + constante
+identice + fuzz la bit-exact.
 
 **Notă Verilog-2001 (steering):** funcțiile de sistem `$exp`/`$ln`/`$pow`/`$sqrt`
 există în Verilog-2001 dar operează pe `real` (double, nesintetizabil) și sunt

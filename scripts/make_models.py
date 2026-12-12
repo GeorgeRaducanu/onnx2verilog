@@ -701,6 +701,20 @@ def m7_pow_div():
     return _finish(graph, "m7_pow_div", golden_args="--kinds random --frange 100")
 
 
+def m7_gelu():
+    """Gelu (tanh) + Reciprocal f32 (M7): activări cheie pentru transformere/CNN.
+    Gelu clasa T (toleranță), Reciprocal clasa E (1/x exact)."""
+    x = helper.make_tensor_value_info("X", TensorProto.FLOAT, [2, 4])
+    yg = helper.make_tensor_value_info("Yg", TensorProto.FLOAT, [2, 4])
+    yr = helper.make_tensor_value_info("Yr", TensorProto.FLOAT, [2, 4])
+    nodes = [
+        helper.make_node("Gelu", ["X"], ["Yg"], name="gelu0", approximate="tanh"),
+        helper.make_node("Reciprocal", ["X"], ["Yr"], name="recip0"),
+    ]
+    graph = helper.make_graph(nodes, "m7_gelu", [x], [yg, yr])
+    return _finish(graph, "m7_gelu", golden_args="--kinds random --frange 6")
+
+
 MODELS = {
     "m0_add_relu": m0_add_relu,
     "m1_mlp_i32": m1_mlp_i32,
@@ -734,6 +748,7 @@ MODELS = {
     "m7_logic_cmp": m7_logic_cmp,
     "m7_activations_f32": m7_activations_f32,
     "m7_pow_div": m7_pow_div,
+    "m7_gelu": m7_gelu,
 }
 for _dt in ["f32", "f64", "f16", "bf16", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bool"]:
     MODELS[f"m1_identity_{_dt}"] = _make_identity(_dt)

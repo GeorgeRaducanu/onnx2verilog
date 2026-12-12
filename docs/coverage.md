@@ -4,7 +4,7 @@ NU edita manual: regenerează cu `.venv/bin/python scripts/catalog.py`. Reconcil
 
 Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau alias de formă), **stub**, **missing** (fără template), **out-of-scope** (plan v5 §5).
 
-**Acoperit:** 46/201 operatori în scop = **22.9%** (26 în afara scopului, 227 total).
+**Acoperit:** 51/201 operatori în scop = **25.4%** (26 în afara scopului, 227 total).
 
 | Operator | Domeniu | Ultima ver. | Funcție? | Stare | Notă |
 |---|---|---|---|---|---|
@@ -63,7 +63,7 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | Elu | ai.onnx | 22 | da | missing |  |
 | Equal | ai.onnx | 19 |  | ready |  |
 | Erf | ai.onnx | 13 |  | missing |  |
-| Exp | ai.onnx | 13 |  | stub |  |
+| Exp | ai.onnx | 13 |  | ready |  |
 | Expand | ai.onnx | 13 |  | ready |  |
 | EyeLike | ai.onnx | 22 |  | missing |  |
 | Flatten | ai.onnx | 25 |  | alias | operator de formă (fără hardware) |
@@ -72,7 +72,7 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | Gather | ai.onnx | 13 |  | ready |  |
 | GatherElements | ai.onnx | 13 |  | missing |  |
 | GatherND | ai.onnx | 13 |  | missing |  |
-| Gelu | ai.onnx | 20 | da | missing |  |
+| Gelu | ai.onnx | 20 | da | ready |  |
 | Gemm | ai.onnx | 13 |  | ready |  |
 | GlobalAveragePool | ai.onnx | 22 |  | missing |  |
 | GlobalLpPool | ai.onnx | 22 |  | missing |  |
@@ -141,7 +141,7 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | RandomUniform | ai.onnx | 22 |  | out-of-scope | nedeterminist |
 | RandomUniformLike | ai.onnx | 22 |  | out-of-scope | nedeterminist |
 | Range | ai.onnx | 27 | da | missing |  |
-| Reciprocal | ai.onnx | 13 |  | missing |  |
+| Reciprocal | ai.onnx | 13 |  | ready |  |
 | ReduceL1 | ai.onnx | 18 | da | missing |  |
 | ReduceL2 | ai.onnx | 18 | da | missing |  |
 | ReduceLogSum | ai.onnx | 28 | da | missing |  |
@@ -175,7 +175,7 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | SequenceMap | ai.onnx | 17 | da | missing |  |
 | Shape | ai.onnx | 25 |  | missing |  |
 | Shrink | ai.onnx | 9 | da | missing |  |
-| Sigmoid | ai.onnx | 13 |  | stub |  |
+| Sigmoid | ai.onnx | 13 |  | ready |  |
 | Sign | ai.onnx | 13 |  | missing |  |
 | Sin | ai.onnx | 22 |  | missing |  |
 | Sinh | ai.onnx | 22 |  | missing |  |
@@ -198,7 +198,7 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | SwiGLU | ai.onnx | 28 | da | missing |  |
 | Swish | ai.onnx | 24 | da | missing |  |
 | Tan | ai.onnx | 22 |  | missing |  |
-| Tanh | ai.onnx | 13 |  | stub |  |
+| Tanh | ai.onnx | 13 |  | ready |  |
 | TensorScatter | ai.onnx | 24 |  | missing |  |
 | TfIdfVectorizer | ai.onnx | 9 |  | out-of-scope | string-uri |
 | ThresholdedRelu | ai.onnx | 22 | da | missing |  |

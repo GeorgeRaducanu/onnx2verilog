@@ -68,6 +68,8 @@ fn activation_op_code(op: &str) -> Option<i64> {
         "Exp" => 0,
         "Sigmoid" => 1,
         "Tanh" => 2,
+        "Reciprocal" => 3,
+        "Gelu" => 4,
         _ => return None,
     })
 }
@@ -663,7 +665,7 @@ pub fn provide(graph: &Graph, node: &Node, _out_dtype: DType) -> Result<Vec<(Str
         return match node.op_type.as_str() {
             "Add" | "Sub" | "Mul" | "Max" | "Min" | "Div" => fp_binary(graph, node),
             "Relu" | "Neg" | "Abs" => fp_unary(graph, node),
-            "Exp" | "Sigmoid" | "Tanh" => fp_activation(graph, node),
+            "Exp" | "Sigmoid" | "Tanh" | "Reciprocal" | "Gelu" => fp_activation(graph, node),
             "MatMul" => fp_matmul(graph, node),
             "Gemm" => fp_gemm(graph, node),
             "Cast" => cast_fp_int(graph, node),
@@ -757,6 +759,20 @@ pub fn fp_activation(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
     }
     let op_code = activation_op_code(&node.op_type)
         .ok_or_else(|| Error::Unsupported(format!("fp_activation op {}", node.op_type)))?;
+    // Gelu: doar aproximarea `tanh` (atribut approximate="tanh"); modul `none`
+    // (erf) va fi suportat când erf e gata (M7b).
+    if node.op_type == "Gelu" {
+        let approx = match node.attributes.get("approximate") {
+            Some(crate::ir::Attribute::String(s)) => s.clone(),
+            _ => "none".to_string(),
+        };
+        if approx != "tanh" {
+            return Err(Error::Unsupported(format!(
+                "Gelu approximate={approx:?} (doar \"tanh\" în M7; \"none\"/erf → M7b, nod {:?})",
+                node.name
+            )));
+        }
+    }
     Ok(vec![
         ("EXP".into(), 8),
         ("MAN".into(), 23),

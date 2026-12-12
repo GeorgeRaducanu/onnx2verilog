@@ -68,7 +68,8 @@ ce e dezactivat și pe ce cale se verifică totuși NaN/inf (dacă există una).
 | Equal/Greater/Less/GreaterOrEqual/LessOrEqual | `<t>,<t>->bool` | E | ort | nu | M7; NaN → false (IEEE/ONNX); `-0==+0`. |
 | And/Or/Xor/Not | `bool...->bool` | E | ort | nu | M7 logic. |
 | BitwiseAnd/Or/Xor/Not | `<int>...-><int>` | E | ort | nu | M7 bitwise. |
-| Exp/Sigmoid/Tanh | `f32->f32` | T | — | nu | **stub** (M7b): RTL ne-bit-exact încă; vezi STATUS. |
+| Exp/Sigmoid/Tanh/Gelu | `f32->f32` | T | ort | nu | M7; nucleu polinomial o2v_exp; bit-exact RTL==ref, toleranță vs ORT. `--frange` mărginește. |
+| Reciprocal | `f32->f32` | E | ort | nu | M7; 1/x via o2v_fp_div (exact). |
 
 Legenda semnăturilor: `<t>` = un tip repetat pe toate pozițiile; signatura reală
 din manifest folosește virgule și `->` (ex. `f32,f32->f32`), iar numele de

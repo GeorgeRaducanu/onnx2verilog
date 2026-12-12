@@ -145,6 +145,29 @@ pub fn softplus_f32(_x: f32) -> f32 {
     f32::NAN
 }
 
+/// `gelu(x)` aproximarea `tanh` (ONNX `approximate="tanh"`), f32:
+///   0.5·x·(1 + tanh( √(2/π)·(x + 0.044715·x³) )).
+/// Ordinea operațiilor fixată pentru RTL. Constante ca biți f32 EXACȚI.
+pub fn gelu_f32(x: f32) -> f32 {
+    if x.is_nan() {
+        return f32::from_bits(0x7FC0_0000);
+    }
+    const SQRT_2_OVER_PI: f32 = f32::from_bits(0x3F4C_422A); // √(2/π) ≈ 0.7978846
+    const C: f32 = f32::from_bits(0x3D37_2713); // 0.044715
+    const HALF: f32 = 0.5;
+    let x2 = x * x;
+    let x3 = x2 * x;
+    let inner = SQRT_2_OVER_PI * (x + C * x3);
+    let t = tanh_f32(inner);
+    HALF * x * (1.0f32 + t)
+}
+
+/// `reciprocal(x) = 1/x`, f32 (exact IEEE prin diviziune). Clasa E de fapt, dar
+/// grupat cu activările fiindcă folosește același schelet (o2v_fp_div).
+pub fn reciprocal_f32(x: f32) -> f32 {
+    1.0f32 / x
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -116,6 +116,8 @@ fn transcendental_unary(
             "Exp" => transcendental::exp_f32(x),
             "Sigmoid" => transcendental::sigmoid_f32(x),
             "Tanh" => transcendental::tanh_f32(x),
+            "Reciprocal" => transcendental::reciprocal_f32(x),
+            "Gelu" => transcendental::gelu_f32(x),
             _ => f32::NAN,
         }
     };
@@ -506,7 +508,9 @@ fn eval_single(
                 float::binary(op, out_dtype, out_shape, inputs)
             }
             "Relu" | "Neg" | "Abs" => float::unary(op, out_dtype, out_shape, inputs),
-            "Exp" | "Sigmoid" | "Tanh" => transcendental_unary(op, out_dtype, out_shape, inputs),
+            "Exp" | "Sigmoid" | "Tanh" | "Reciprocal" | "Gelu" => {
+                transcendental_unary(op, out_dtype, out_shape, inputs)
+            }
             "MatMul" => float::matmul(out_dtype, out_shape, inputs),
             "Gemm" => {
                 let alpha = attr_f32(attrs, "alpha", 1.0);
