@@ -202,6 +202,11 @@ fn concat(
         for o in 0..outer {
             let src = o * seg;
             let dst = (o * out_axis + axis_off) * inner;
+            if (src + seg) * bytes > inp.raw.len() || (dst + seg) * bytes > out.len() {
+                return Err(Error::Graph(format!(
+                    "Concat: felie în afara intrării/ieșirii (src {src}, dst {dst}, seg {seg})"
+                )));
+            }
             out[dst * bytes..(dst + seg) * bytes]
                 .copy_from_slice(&inp.raw[src * bytes..(src + seg) * bytes]);
         }

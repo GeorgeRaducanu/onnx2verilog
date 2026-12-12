@@ -199,6 +199,17 @@ fn slice(graph: &Graph, node: &Node) -> Result<IndexMap> {
     let n = starts.len();
     let axes = read_vec(3)?.unwrap_or_else(|| (0..n as i64).collect());
     let steps = read_vec(4)?.unwrap_or_else(|| vec![1i64; n]);
+    // ONNX cere starts/ends/axes/steps de aceeași lungime. Verificăm înainte de
+    // a indexa cu `j` din iterarea pe `axes` (altfel panică pe index).
+    if axes.len() != n || steps.len() != n {
+        return Err(Error::Graph(format!(
+            "Slice {}: starts/ends/axes/steps trebuie de aceeași lungime (starts={}, axes={}, steps={})",
+            node.name,
+            n,
+            axes.len(),
+            steps.len()
+        )));
+    }
 
     // Per axă: start normalizat și step (implicit 1 pe axele neatinse).
     let mut start_ax = vec![0i64; rank];
@@ -286,22 +297,50 @@ fn pad(graph: &Graph, node: &Node) -> Result<IndexMap> {
     // pads = [începuturi(rank), sfârșituri(rank)] pe toate axele, SAU doar pe `axes`.
     let mut begin = vec![0i64; rank];
     if let Some(ax) = &axes {
-        let m = ax.len();
+        // pads are 2*len(axes) intrări (begins apoi ends); folosim doar begins.
+        if pads.len() < ax.len() {
+            return Err(Error::Graph(format!(
+                "Pad {}: `pads` are {} intrări, aștept ≥ {} (= len(axes))",
+                node.name,
+                pads.len(),
+                ax.len()
+            )));
+        }
         for (j, &a_raw) in ax.iter().enumerate() {
             let a = if a_raw < 0 {
                 a_raw + rank as i64
             } else {
                 a_raw
             } as usize;
+            if a >= rank {
+                return Err(Error::Graph(format!("Pad {}: axă {a} invalidă", node.name)));
+            }
             begin[a] = pads[j];
-            let _ = m;
         }
     } else {
+        // pads = [begins(rank), ends(rank)]: 2*rank intrări.
+        if pads.len() < rank {
+            return Err(Error::Graph(format!(
+                "Pad {}: `pads` are {} intrări, aștept ≥ {} (= rank)",
+                node.name,
+                pads.len(),
+                rank
+            )));
+        }
         begin[..rank].copy_from_slice(&pads[..rank]);
     }
 
     // Constanta de umplere (biți bruți ai dtype-ului de ieșire).
-    let out_dtype = graph.tensors[node.outputs.first().unwrap()].dtype;
+    let out_name = node
+        .outputs
+        .first()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| Error::Graph(format!("Pad {}: fără ieșire", node.name)))?;
+    let out_dtype = graph
+        .tensors
+        .get(out_name)
+        .ok_or_else(|| Error::Graph(format!("Pad {}: tensor ieșire necunoscut", node.name)))?
+        .dtype;
     let pad_value_bits = match node.inputs.get(2) {
         Some(name) if !name.is_empty() => {
             let init = graph.initializers.get(name).ok_or_else(|| {

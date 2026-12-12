@@ -277,6 +277,33 @@ pub fn argminmax(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
     ])
 }
 
+/// Citește un inițializer de indici (i32/i64) ca vector i64 (pentru validare).
+fn read_index_init(raw: &[u8], dtype: DType) -> std::result::Result<Vec<i64>, String> {
+    let mut out = Vec::new();
+    match dtype {
+        DType::I64 => {
+            for c in raw.chunks(8) {
+                if c.len() == 8 {
+                    let mut b = [0u8; 8];
+                    b.copy_from_slice(c);
+                    out.push(i64::from_le_bytes(b));
+                }
+            }
+        }
+        DType::I32 => {
+            for c in raw.chunks(4) {
+                if c.len() == 4 {
+                    let mut b = [0u8; 4];
+                    b.copy_from_slice(c);
+                    out.push(i32::from_le_bytes(b) as i64);
+                }
+            }
+        }
+        other => return Err(format!("indici de tip {} (aștept i32/i64)", other.name())),
+    }
+    Ok(out)
+}
+
 /// Parametrii `Gather` axis 0 cu indici runtime (schelet `o2v_gather`), M6.
 pub fn gather(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
     let ins = inputs(node, 2)?;
@@ -294,6 +321,26 @@ pub fn gather(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
         )));
     }
     let inner: usize = data.shape.get(1..).map(|s| s.iter().product()).unwrap_or(1);
+    // Garanție RTL==ref: RTL-ul (o2v_gather) NU normalizează indici negativi și
+    // nu saturează OOB (vezi recenzie M6). Dacă indicii sunt un inițializer
+    // (constant), îi validăm în [0, dim0) ca să nu divergem de ref. Indicii
+    // runtime rămân contractul v0.1 „apelantul dă indici valizi".
+    if let Some(idx_name) = node.inputs.get(1).filter(|s| !s.is_empty()) {
+        if let Some(init) = graph.initializers.get(idx_name) {
+            let dim0 = data.shape.first().copied().unwrap_or(1) as i64;
+            let vals = read_index_init(&init.raw, init.dtype)
+                .map_err(|e| Error::Unsupported(format!("o2v_gather {}: {e}", node.name)))?;
+            for v in vals {
+                if v < 0 || v >= dim0 {
+                    return Err(Error::Unsupported(format!(
+                        "o2v_gather {}: index constant {v} în afara [0,{dim0}) — RTL-ul v0.1 \
+                         nu normalizează negativi/OOB (nod {:?})",
+                        node.name, node.name
+                    )));
+                }
+            }
+        }
+    }
     Ok(vec![
         ("W".into(), out_t.dtype.bits() as i64),
         ("IW".into(), idx.dtype.bits() as i64),
