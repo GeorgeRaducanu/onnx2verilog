@@ -2,9 +2,10 @@
 // Generator onnx2verilog v0.1. Verilog-2001.
 //
 // Parametrizat EXP/MAN (f32 = 8/23) și operație OP:
-//   OP: 0=Add, 1=Sub, 2=Mul, 3=Max, 4=Min
-// Add/Sub/Mul folosesc nucleele IEEE-754 o2v_fp_add / o2v_fp_mul (RNE, subnormale,
-// ±inf, NaN canonic). Sub = Add cu semnul lui b inversat. Max/Min reproduc exact
+//   OP: 0=Add, 1=Sub, 2=Mul, 3=Max, 4=Min, 5=Div
+// Add/Sub/Mul/Div folosesc nucleele IEEE-754 o2v_fp_add / o2v_fp_mul / o2v_fp_div
+// (RNE, subnormale, ±inf, NaN canonic). Sub = Add cu semnul lui b inversat.
+// Max/Min reproduc exact
 // semantica maxNum/minNum a `ref`-ului (Rust f32::max/min, independentă de ordine):
 // orice NaN => NaN canonic; Max(-0,+0) => +0, Min(-0,+0) => -0.
 //
@@ -52,8 +53,10 @@ module o2v_fp_binary #(
 
     wire [W-1:0] sum_y;
     wire [W-1:0] mul_y;
+    wire [W-1:0] div_y;
     o2v_fp_add #(.EXP(EXP), .MAN(MAN)) u_add (.a(in0_rdata), .b(add_b), .y(sum_y));
     o2v_fp_mul #(.EXP(EXP), .MAN(MAN)) u_mul (.a(in0_rdata), .b(in1_rdata), .y(mul_y));
+    o2v_fp_div #(.EXP(EXP), .MAN(MAN)) u_div (.a(in0_rdata), .b(in1_rdata), .y(div_y));
 
     // Decodare pentru Max/Min.
     localparam EMAX = (1 << EXP) - 1;
@@ -106,6 +109,7 @@ module o2v_fp_binary #(
             2: result = mul_y;   // Mul
             3: result = cmp_y;   // Max
             4: result = cmp_y;   // Min
+            5: result = div_y;   // Div
             default: result = {W{1'b0}};
         endcase
     end

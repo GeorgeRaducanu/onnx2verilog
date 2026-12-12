@@ -57,6 +57,7 @@ fn binary_op_code(op: &str) -> Option<i64> {
         "Mul" => 2,
         "Max" => 3,
         "Min" => 4,
+        "Div" => 5,
         _ => return None,
     })
 }
@@ -516,7 +517,7 @@ pub fn provide(graph: &Graph, node: &Node, _out_dtype: DType) -> Result<Vec<(Str
 
     if is_float {
         return match node.op_type.as_str() {
-            "Add" | "Sub" | "Mul" | "Max" | "Min" => fp_binary(graph, node),
+            "Add" | "Sub" | "Mul" | "Max" | "Min" | "Div" => fp_binary(graph, node),
             "Relu" | "Neg" | "Abs" => fp_unary(graph, node),
             "MatMul" => fp_matmul(graph, node),
             "Gemm" => fp_gemm(graph, node),

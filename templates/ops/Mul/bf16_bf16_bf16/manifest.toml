@@ -1,7 +1,7 @@
 op      = "Mul"
 sig     = "bf16,bf16->bf16"
 module  = "o2v_fp_binary"
-deps    = ["lib/o2v_fp_add.v", "lib/o2v_fp_mul.v", "lib/o2v_fp_binary.v"]
+deps    = ["lib/o2v_fp_add.v", "lib/o2v_fp_mul.v", "lib/o2v_fp_div.v", "lib/o2v_fp_binary.v"]
 inputs  = 2
 params  = []
 class   = "E"

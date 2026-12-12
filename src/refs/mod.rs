@@ -435,7 +435,7 @@ fn eval_single(
 
     if float_family {
         return match op {
-            "Add" | "Sub" | "Mul" | "Max" | "Min" => {
+            "Add" | "Sub" | "Mul" | "Max" | "Min" | "Div" => {
                 float::binary(op, out_dtype, out_shape, inputs)
             }
             "Relu" | "Neg" | "Abs" => float::unary(op, out_dtype, out_shape, inputs),
