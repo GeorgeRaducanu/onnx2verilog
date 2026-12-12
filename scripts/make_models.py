@@ -569,6 +569,18 @@ def m6_tile_expand():
     return _finish(graph, "m6_tile_expand")
 
 
+def m6_where_mask():
+    """Where(cond[2,3] bool, X[2,3] f32, Y scalar f32) -> [2,3] (M6). Clasa E.
+    Exercitează broadcast (Y scalar) și selecția bool."""
+    cond = helper.make_tensor_value_info("C", TensorProto.BOOL, [2, 3])
+    x = helper.make_tensor_value_info("X", TensorProto.FLOAT, [2, 3])
+    y = helper.make_tensor_value_info("Y", TensorProto.FLOAT, [1])
+    out = helper.make_tensor_value_info("O", TensorProto.FLOAT, [2, 3])
+    node = helper.make_node("Where", ["C", "X", "Y"], ["O"], name="where0")
+    graph = helper.make_graph([node], "m6_where_mask", [cond, x, y], [out])
+    return _finish(graph, "m6_where_mask")
+
+
 MODELS = {
     "m0_add_relu": m0_add_relu,
     "m1_mlp_i32": m1_mlp_i32,
@@ -595,6 +607,7 @@ MODELS = {
     "m6_transpose": m6_transpose,
     "m6_pad_slice": m6_pad_slice,
     "m6_tile_expand": m6_tile_expand,
+    "m6_where_mask": m6_where_mask,
 }
 for _dt in ["f32", "f64", "f16", "bf16", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bool"]:
     MODELS[f"m1_identity_{_dt}"] = _make_identity(_dt)

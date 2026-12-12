@@ -236,6 +236,44 @@ pub fn split(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
     ])
 }
 
+/// Parametrii `Where` (schelet `o2v_where`): broadcast rank-4 pentru cond/X/Y.
+pub fn where_params(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
+    let ins = inputs(node, 3)?;
+    let out_t = output(graph, node)?;
+    let cond = tensor(graph, ins[0], node)?;
+    let x = tensor(graph, ins[1], node)?;
+    let y = tensor(graph, ins[2], node)?;
+    let d = pad4(&out_t.shape);
+    let sc = broadcast_strides4(&out_t.shape, &cond.shape);
+    let sa = broadcast_strides4(&out_t.shape, &x.shape);
+    let sb = broadcast_strides4(&out_t.shape, &y.shape);
+    Ok(vec![
+        ("W".into(), out_t.dtype.bits() as i64),
+        ("CW".into(), cond.dtype.bits() as i64),
+        ("NUMEL".into(), out_t.numel() as i64),
+        ("D0".into(), d[0] as i64),
+        ("D1".into(), d[1] as i64),
+        ("D2".into(), d[2] as i64),
+        ("D3".into(), d[3] as i64),
+        ("C0".into(), sc[0] as i64),
+        ("C1".into(), sc[1] as i64),
+        ("C2".into(), sc[2] as i64),
+        ("C3".into(), sc[3] as i64),
+        ("A0".into(), sa[0] as i64),
+        ("A1".into(), sa[1] as i64),
+        ("A2".into(), sa[2] as i64),
+        ("A3".into(), sa[3] as i64),
+        ("B0".into(), sb[0] as i64),
+        ("B1".into(), sb[1] as i64),
+        ("B2".into(), sb[2] as i64),
+        ("B3".into(), sb[3] as i64),
+        ("AW_IN0".into(), addr_width(cond.numel()) as i64),
+        ("AW_IN1".into(), addr_width(x.numel()) as i64),
+        ("AW_IN2".into(), addr_width(y.numel()) as i64),
+        ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
+    ])
+}
+
 /// Parametrii `Cast` între întregi (schelet `o2v_cast_int`): lățimi + semn sursă.
 pub fn cast_int(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
     let ins = inputs(node, 1)?;
@@ -300,6 +338,7 @@ pub fn provide(graph: &Graph, node: &Node, _out_dtype: DType) -> Result<Vec<(Str
         "DequantizeLinear" => return dequantize_linear(graph, node),
         "QLinearMatMul" => return qlinear_matmul(graph, node),
         "Split" => return split(graph, node),
+        "Where" => return where_params(graph, node),
         _ => {}
     }
 

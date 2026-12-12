@@ -68,6 +68,14 @@ pub fn eval_node_multi(
     let out_dtype = out_dtypes[0];
     let out_shape = out_shapes[0].as_slice();
 
+    // Concat / Where: mișcare de date pe mai multe intrări (M6).
+    if op == "Concat" {
+        return Ok(vec![concat(out_dtype, out_shape, inputs, attrs)?]);
+    }
+    if op == "Where" {
+        return Ok(vec![where_op(out_dtype, out_shape, inputs)?]);
+    }
+
     // Operatorii cuantizați au layout-uri proprii de intrare (scale/zero-point)
     // și nu se încadrează în împărțirea float/int după dtype-ul de ieșire; îi
     // tratăm explicit, înaintea dispecerului generic.
@@ -142,6 +150,94 @@ fn eval_indexmap(
     }
     values.insert(out_name.clone(), out);
     Ok(())
+}
+
+/// `Concat(inputs..., axis)`: concatenează pe `axis`. Clasa E. Suportă rank ≤ 4.
+fn concat(
+    out_dtype: DType,
+    out_shape: &[usize],
+    inputs: &[RefInput],
+    attrs: &std::collections::HashMap<String, Attribute>,
+) -> Result<RefOutput> {
+    if inputs.is_empty() {
+        return Err(Error::Graph("Concat fără intrări".into()));
+    }
+    let rank = out_shape.len();
+    let axis_raw = attr_i64(attrs, "axis", 0);
+    let axis = if axis_raw < 0 {
+        (rank as i64 + axis_raw) as usize
+    } else {
+        axis_raw as usize
+    };
+    if axis >= rank.max(1) {
+        return Err(Error::Graph(format!(
+            "Concat: axis {axis} invalid (rank {rank})"
+        )));
+    }
+    let bytes = out_dtype.bytes();
+    // „outer" = produsul dimensiunilor înaintea axei (comun tuturor intrărilor).
+    let outer: usize = out_shape[..axis].iter().product::<usize>().max(1);
+    // „inner" = produsul dimensiunilor după axă.
+    let inner: usize = out_shape
+        .get(axis + 1..)
+        .map(|s| s.iter().product())
+        .unwrap_or(1);
+    let out_axis = out_shape[axis];
+    let mut out = vec![0u8; out_shape.iter().product::<usize>().max(1) * bytes];
+    // Pentru fiecare bloc „outer", lipește feliile fiecărei intrări pe axă.
+    let mut axis_off = 0usize;
+    for inp in inputs {
+        let in_axis = if axis < inp.shape.len() {
+            inp.shape[axis]
+        } else {
+            1
+        };
+        let seg = in_axis * inner; // elemente per bloc outer din această intrare
+        for o in 0..outer {
+            let src = o * seg;
+            let dst = (o * out_axis + axis_off) * inner;
+            out[dst * bytes..(dst + seg) * bytes]
+                .copy_from_slice(&inp.raw[src * bytes..(src + seg) * bytes]);
+        }
+        axis_off += in_axis;
+    }
+    Ok(RefOutput {
+        dtype: out_dtype,
+        shape: out_shape.to_vec(),
+        raw: out,
+    })
+}
+
+/// `Where(condition, X, Y)`: select elementwise cu broadcast. out = cond ? X : Y.
+/// cond e bool (1 octet). Clasa E.
+fn where_op(out_dtype: DType, out_shape: &[usize], inputs: &[RefInput]) -> Result<RefOutput> {
+    if inputs.len() != 3 {
+        return Err(Error::Graph(format!(
+            "Where: aștept 3 intrări, am {}",
+            inputs.len()
+        )));
+    }
+    let (cond, x, y) = (&inputs[0], &inputs[1], &inputs[2]);
+    let bytes = out_dtype.bytes();
+    let out_numel: usize = out_shape.iter().product::<usize>().max(1);
+    let mut out = vec![0u8; out_numel * bytes];
+    for k in 0..out_numel {
+        let ci = broadcast_src_index(out_shape, cond.shape, k);
+        let pick_x = cond.raw.get(ci).copied().unwrap_or(0) != 0;
+        let src = if pick_x { x } else { y };
+        let src_shape = if pick_x { x.shape } else { y.shape };
+        let si = broadcast_src_index(out_shape, src_shape, k);
+        let s = si * bytes;
+        if s + bytes > src.raw.len() {
+            return Err(Error::Graph(format!("Where: index {si} în afara intrării")));
+        }
+        out[k * bytes..(k + 1) * bytes].copy_from_slice(&src.raw[s..s + bytes]);
+    }
+    Ok(RefOutput {
+        dtype: out_dtype,
+        shape: out_shape.to_vec(),
+        raw: out,
+    })
 }
 
 /// Dispecerul float/int pentru operatorii cu o singură ieșire (fără cuantizare).
