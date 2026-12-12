@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  rust:
+    name: rust
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Format check
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy -q -- -D warnings
+
+      - name: Test
+        run: cargo test -q
+
+  gate:
+    name: gate
+    needs: rust
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install system deps
+        # iverilog/vvp are required by doctor.sh and gate.sh; verilator is optional.
+        run: sudo apt-get update && sudo apt-get install -y iverilog verilator
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3"
+
+      - name: Create venv and install Python deps
+        # The repo expects the virtualenv at .venv (see scripts/doctor.sh, scripts/gate.sh).
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -r scripts/requirements.txt
+
+      - name: Doctor
+        run: scripts/doctor.sh
+
+      - name: Gate
+        # Keep this target on the latest milestone tag (bump as milestones advance).
+        run: scripts/gate.sh m5 | tail -30

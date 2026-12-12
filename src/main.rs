@@ -67,6 +67,9 @@ enum TemplatesCmd {
     List {
         #[arg(long, default_value = "templates")]
         templates: PathBuf,
+        /// Afișează și procentul de acoperire (rulează scripts/catalog.py).
+        #[arg(long)]
+        coverage: bool,
     },
 }
 
@@ -75,7 +78,10 @@ fn main() -> Result<()> {
     match cli.cmd {
         Cmd::Inspect { model, templates } => inspect(&model, &templates),
         Cmd::Templates { sub } => match sub {
-            TemplatesCmd::List { templates } => templates_list(&templates),
+            TemplatesCmd::List {
+                templates,
+                coverage,
+            } => templates_list(&templates, coverage),
         },
         Cmd::Compile {
             model,
@@ -227,7 +233,7 @@ fn inspect(model: &std::path::Path, templates: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-fn templates_list(templates: &std::path::Path) -> Result<()> {
+fn templates_list(templates: &std::path::Path, coverage: bool) -> Result<()> {
     let reg = Registry::load(templates)?;
     let mut any = false;
     for t in reg.all() {
@@ -244,5 +250,47 @@ fn templates_list(templates: &std::path::Path) -> Result<()> {
     if !any {
         println!("(niciun template în {templates:?})");
     }
+    if coverage {
+        print_coverage(templates)?;
+    }
+    Ok(())
+}
+
+/// Rulează `scripts/catalog.py --json` și afișează procentul de acoperire.
+/// Catalogul are nevoie de `onnx.defs`, deci trăiește în Python; CLI-ul doar
+/// îl invocă (via venv) și raportează rezumatul.
+fn print_coverage(templates: &std::path::Path) -> Result<()> {
+    use std::process::Command;
+
+    // Caută scriptul relativ la directorul de template-uri (rădăcina repo-ului).
+    let root = templates.parent().unwrap_or(std::path::Path::new("."));
+    let script = root.join("scripts").join("catalog.py");
+    let venv_py = root.join(".venv").join("bin").join("python");
+    let py: std::ffi::OsString = if venv_py.is_file() {
+        venv_py.into_os_string()
+    } else {
+        "python3".into()
+    };
+
+    let out = Command::new(&py)
+        .arg(&script)
+        .arg("--json")
+        .arg("--templates")
+        .arg(templates)
+        .output()
+        .with_context(|| format!("rulare {script:?} cu {py:?}"))?;
+    if !out.status.success() {
+        anyhow::bail!(
+            "catalog.py a eșuat: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let v: serde_json::Value = serde_json::from_str(stdout.trim())
+        .with_context(|| format!("JSON invalid de la catalog.py: {stdout}"))?;
+    println!(
+        "coverage: {}/{} operatori în scop = {}% ({} out-of-scope, {} total)",
+        v["ready"], v["in_scope"], v["pct_ready"], v["out_of_scope"], v["total"]
+    );
     Ok(())
 }
