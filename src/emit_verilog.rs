@@ -416,16 +416,15 @@ fn emit_op_instance(
         ));
     }
     // Porturi de intrare declarate de template dar absente din nod (ex. bias C
-    // opțional la Gemm): adresa lăsată deschisă, rdata legat la 0
-    // (§6: intrare opțională absentă => HAS=0, legată la 0). Doar la fix.
+    // opțional la Gemm, a_zp/b_zp la MatMulInteger): porturile se lasă
+    // NECONECTATE. Template-ul le ignoră (parametrul `HAS_*=0`), deci nu
+    // propagă `x`. A lega rdata la `{ow{1'b0}}` (lățimea ieșirii 0) producea o
+    // nepotrivire de lățime la porturile mai înguste (review M5: WIDTH la
+    // MatMulInteger in2/in3 de 8 biți). Nelegate = lint-clean și corect.
     let min_in = t.inputs.min_count();
     if min_in > ins.len() {
         for ii in ins.len()..min_in {
-            // lățimea portului absent = lățimea ieșirii 0 (contract).
-            let ow = out_t.dtype.bits();
-            s.push_str(&format!(
-                "        .in{ii}_addr(), .in{ii}_rdata({{{ow}{{1'b0}}}}),\n"
-            ));
+            s.push_str(&format!("        .in{ii}_addr(), .in{ii}_rdata(),\n"));
         }
     }
     // Porturi de ieșire. Portul 0 folosește numele clasice `out_*` (compat cu
