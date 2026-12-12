@@ -29,6 +29,9 @@ pub struct RefOutput {
 
 /// Evaluează un nod cu `ref`-ul potrivit (op + dtype). Întoarce octeții ieșirii.
 ///
+/// Majoritatea operatorilor au o singură ieșire; cei multi-output (ex. Split)
+/// întorc mai multe `RefOutput`, în ordinea ieșirilor non-vide ale nodului.
+///
 /// `attrs` sunt atributele nodului (necesare pentru Gemm: alpha/beta/transA/transB).
 pub fn eval_node(
     op: &str,
@@ -37,17 +40,55 @@ pub fn eval_node(
     inputs: &[RefInput],
     attrs: &std::collections::HashMap<String, Attribute>,
 ) -> Result<RefOutput> {
+    // Compat: operatorii cu o singură ieșire pasează prin `eval_node_multi`.
+    let mut outs = eval_node_multi(op, &[out_dtype], &[out_shape.to_vec()], inputs, attrs)?;
+    if outs.len() != 1 {
+        return Err(Error::Graph(format!(
+            "eval_node: op {op:?} a produs {} ieșiri, aștept 1",
+            outs.len()
+        )));
+    }
+    Ok(outs.remove(0))
+}
+
+/// Ca `eval_node`, dar pentru operatori cu una sau mai multe ieșiri. Primește
+/// dtype-ul și shape-ul fiecărei ieșiri non-vide, în ordine.
+pub fn eval_node_multi(
+    op: &str,
+    out_dtypes: &[DType],
+    out_shapes: &[Vec<usize>],
+    inputs: &[RefInput],
+    attrs: &std::collections::HashMap<String, Attribute>,
+) -> Result<Vec<RefOutput>> {
+    // Operatori multi-output.
+    if op == "Split" {
+        return split(out_dtypes, out_shapes, inputs, attrs);
+    }
+
+    let out_dtype = out_dtypes[0];
+    let out_shape = out_shapes[0].as_slice();
+
     // Operatorii cuantizați au layout-uri proprii de intrare (scale/zero-point)
     // și nu se încadrează în împărțirea float/int după dtype-ul de ieșire; îi
     // tratăm explicit, înaintea dispecerului generic.
-    match op {
-        "MatMulInteger" => return quant::matmul_integer(out_dtype, out_shape, inputs),
-        "QuantizeLinear" => return quant::quantize_linear(out_dtype, out_shape, inputs),
-        "DequantizeLinear" => return quant::dequantize_linear(out_dtype, out_shape, inputs),
-        "QLinearMatMul" => return quant::qlinear_matmul(out_dtype, out_shape, inputs),
-        _ => {}
-    }
+    let single = match op {
+        "MatMulInteger" => quant::matmul_integer(out_dtype, out_shape, inputs)?,
+        "QuantizeLinear" => quant::quantize_linear(out_dtype, out_shape, inputs)?,
+        "DequantizeLinear" => quant::dequantize_linear(out_dtype, out_shape, inputs)?,
+        "QLinearMatMul" => quant::qlinear_matmul(out_dtype, out_shape, inputs)?,
+        _ => eval_single(op, out_dtype, out_shape, inputs, attrs)?,
+    };
+    Ok(vec![single])
+}
 
+/// Dispecerul float/int pentru operatorii cu o singură ieșire (fără cuantizare).
+fn eval_single(
+    op: &str,
+    out_dtype: DType,
+    out_shape: &[usize],
+    inputs: &[RefInput],
+    attrs: &std::collections::HashMap<String, Attribute>,
+) -> Result<RefOutput> {
     // Alege familia (întreg vs float) după dtype-ul de ieșire, respectiv al
     // sursei pentru Cast (care poate schimba familia).
     let float_family = out_dtype.is_float()
@@ -79,6 +120,69 @@ pub fn eval_node(
         "MatMul" => int::matmul(out_dtype, out_shape, inputs),
         other => Err(Error::Unsupported(format!("ref pentru op {other:?}"))),
     }
+}
+
+/// `Split` (M5e, multi-output): împarte intrarea 0 pe `axis` în bucăți date de
+/// shape-urile de ieșire. Clasa E (copiere exactă). Suportă `axis` (atribut) și
+/// intrarea opțională `split` (lungimile), dar shape-urile de ieșire o codifică
+/// deja, deci folosim direct shape-urile (din shape inference).
+fn split(
+    out_dtypes: &[DType],
+    out_shapes: &[Vec<usize>],
+    inputs: &[RefInput],
+    attrs: &std::collections::HashMap<String, Attribute>,
+) -> Result<Vec<RefOutput>> {
+    let a = inputs
+        .first()
+        .ok_or_else(|| Error::Graph("Split fără intrare de date".into()))?;
+    let rank = a.shape.len();
+    let axis_raw = attr_i64(attrs, "axis", 0);
+    let axis = if axis_raw < 0 {
+        (rank as i64 + axis_raw) as usize
+    } else {
+        axis_raw as usize
+    };
+    if axis >= rank.max(1) {
+        return Err(Error::Graph(format!(
+            "Split: axis {axis} în afara rank-ului {rank}"
+        )));
+    }
+    let bytes = a.dtype.bytes();
+    // Strides row-major pe shape-ul de intrare.
+    let in_shape = a.shape;
+    let mut strides = vec![1usize; rank.max(1)];
+    for ax in (0..rank.saturating_sub(1)).rev() {
+        strides[ax] = strides[ax + 1] * in_shape[ax + 1];
+    }
+    // „Outer" = produsul dimensiunilor înaintea axei; „inner" = element pe axă.
+    let outer: usize = in_shape[..axis].iter().product::<usize>().max(1);
+    let axis_stride_elems = if axis + 1 < rank { strides[axis] } else { 1 };
+
+    let mut result = Vec::with_capacity(out_shapes.len());
+    let mut axis_offset = 0usize; // offset pe axă, în elemente de-a lungul axei
+    for (oi, oshape) in out_shapes.iter().enumerate() {
+        let part_len = if axis < oshape.len() { oshape[axis] } else { 1 };
+        let out_numel: usize = oshape.iter().product::<usize>().max(1);
+        let mut raw = vec![0u8; out_numel * bytes];
+        let mut w = 0usize;
+        for o in 0..outer {
+            // Pentru fiecare „bucată outer", copiază part_len * axis_stride_elems
+            // elemente începând de la (o, axis_offset).
+            let base_elem = o * (in_shape.get(axis).copied().unwrap_or(1) * axis_stride_elems)
+                + axis_offset * axis_stride_elems;
+            let count = part_len * axis_stride_elems;
+            let src = base_elem * bytes;
+            raw[w..w + count * bytes].copy_from_slice(&a.raw[src..src + count * bytes]);
+            w += count * bytes;
+        }
+        axis_offset += part_len;
+        result.push(RefOutput {
+            dtype: out_dtypes[oi],
+            shape: oshape.clone(),
+            raw,
+        });
+    }
+    Ok(result)
 }
 
 /// Citește un atribut float cu valoare implicită.
@@ -143,13 +247,13 @@ pub fn run_graph(
     let order = graph.topo_order()?;
     for &i in &order {
         let node = &graph.nodes[i];
-        let out_name = node
-            .outputs
-            .first()
-            .ok_or_else(|| Error::Graph(format!("nodul {:?} nu are ieșire", node.name)))?;
 
         // Operatori de formă: alias = copiază octeții intrării de date la ieșire.
         if crate::shape_ops::is_shape_op(&node.op_type) {
+            let out_name = node
+                .outputs
+                .first()
+                .ok_or_else(|| Error::Graph(format!("nodul {:?} nu are ieșire", node.name)))?;
             let di = crate::shape_ops::data_input_index(&node.op_type);
             let data_in = node
                 .inputs
@@ -169,37 +273,7 @@ pub fn run_graph(
             continue;
         }
 
-        let out_t = graph
-            .tensors
-            .get(out_name)
-            .ok_or_else(|| Error::Graph(format!("tensor de ieșire necunoscut {out_name:?}")))?;
-
-        let mut ins = Vec::new();
-        for in_name in node.inputs.iter().filter(|s| !s.is_empty()) {
-            let t = graph
-                .tensors
-                .get(in_name)
-                .ok_or_else(|| Error::Graph(format!("tensor de intrare necunoscut {in_name:?}")))?;
-            let raw = values.get(in_name).ok_or_else(|| {
-                Error::Graph(format!(
-                    "valoare lipsă pentru {in_name:?} (ordine topologică?)"
-                ))
-            })?;
-            ins.push(RefInput {
-                dtype: t.dtype,
-                shape: &t.shape,
-                raw,
-            });
-        }
-
-        let out = eval_node(
-            &node.op_type,
-            out_t.dtype,
-            &out_t.shape,
-            &ins,
-            &node.attributes,
-        )?;
-        values.insert(out_name.clone(), out.raw);
+        eval_and_store(graph, node, &mut values)?;
     }
 
     let mut result = HashMap::new();
@@ -210,6 +284,68 @@ pub fn run_graph(
         result.insert(name.clone(), raw.clone());
     }
     Ok(result)
+}
+
+/// Evaluează un nod de calcul (una sau mai multe ieșiri) și scrie fiecare ieșire
+/// non-vidă în `values`. Folosit de `run_graph` și `run_graph_all`.
+fn eval_and_store(
+    graph: &Graph,
+    node: &crate::ir::Node,
+    values: &mut std::collections::HashMap<String, Vec<u8>>,
+) -> Result<()> {
+    // Ieșirile non-vide, cu dtype + shape.
+    let out_names: Vec<&String> = node.outputs.iter().filter(|s| !s.is_empty()).collect();
+    if out_names.is_empty() {
+        return Err(Error::Graph(format!("nodul {:?} nu are ieșire", node.name)));
+    }
+    let mut out_dtypes = Vec::with_capacity(out_names.len());
+    let mut out_shapes = Vec::with_capacity(out_names.len());
+    for o in &out_names {
+        let t = graph
+            .tensors
+            .get(o.as_str())
+            .ok_or_else(|| Error::Graph(format!("tensor de ieșire necunoscut {o:?}")))?;
+        out_dtypes.push(t.dtype);
+        out_shapes.push(t.shape.clone());
+    }
+
+    let mut ins = Vec::new();
+    for in_name in node.inputs.iter().filter(|s| !s.is_empty()) {
+        let t = graph
+            .tensors
+            .get(in_name)
+            .ok_or_else(|| Error::Graph(format!("tensor de intrare necunoscut {in_name:?}")))?;
+        let raw = values.get(in_name).ok_or_else(|| {
+            Error::Graph(format!(
+                "valoare lipsă pentru {in_name:?} (ordine topologică?)"
+            ))
+        })?;
+        ins.push(RefInput {
+            dtype: t.dtype,
+            shape: &t.shape,
+            raw,
+        });
+    }
+
+    let outs = eval_node_multi(
+        &node.op_type,
+        &out_dtypes,
+        &out_shapes,
+        &ins,
+        &node.attributes,
+    )?;
+    if outs.len() != out_names.len() {
+        return Err(Error::Graph(format!(
+            "op {:?}: ref a produs {} ieșiri, nodul are {}",
+            node.op_type,
+            outs.len(),
+            out_names.len()
+        )));
+    }
+    for (o, out) in out_names.iter().zip(outs) {
+        values.insert((*o).clone(), out.raw);
+    }
+    Ok(())
 }
 
 /// Ca `run_graph`, dar întoarce toate valorile calculate (toți tensorii),
@@ -230,11 +366,11 @@ pub fn run_graph_all(
     let order = graph.topo_order()?;
     for &i in &order {
         let node = &graph.nodes[i];
-        let out_name = node
-            .outputs
-            .first()
-            .ok_or_else(|| Error::Graph(format!("nodul {:?} nu are ieșire", node.name)))?;
         if crate::shape_ops::is_shape_op(&node.op_type) {
+            let out_name = node
+                .outputs
+                .first()
+                .ok_or_else(|| Error::Graph(format!("nodul {:?} nu are ieșire", node.name)))?;
             let di = crate::shape_ops::data_input_index(&node.op_type);
             let data_in = node
                 .inputs
@@ -250,33 +386,7 @@ pub fn run_graph_all(
             values.insert(out_name.clone(), raw);
             continue;
         }
-        let out_t = graph
-            .tensors
-            .get(out_name)
-            .ok_or_else(|| Error::Graph(format!("tensor de ieșire necunoscut {out_name:?}")))?;
-        let mut ins = Vec::new();
-        for in_name in node.inputs.iter().filter(|s| !s.is_empty()) {
-            let t = graph
-                .tensors
-                .get(in_name)
-                .ok_or_else(|| Error::Graph(format!("tensor de intrare necunoscut {in_name:?}")))?;
-            let raw = values
-                .get(in_name)
-                .ok_or_else(|| Error::Graph(format!("valoare lipsă pentru {in_name:?}")))?;
-            ins.push(RefInput {
-                dtype: t.dtype,
-                shape: &t.shape,
-                raw,
-            });
-        }
-        let out = eval_node(
-            &node.op_type,
-            out_t.dtype,
-            &out_t.shape,
-            &ins,
-            &node.attributes,
-        )?;
-        values.insert(out_name.clone(), out.raw);
+        eval_and_store(graph, node, &mut values)?;
     }
     Ok(values)
 }
@@ -314,4 +424,73 @@ pub(crate) fn assert_shape_rule(graph: &Graph) -> Result<()> {
         shapes::check_node(graph, n)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn split_axis1_contiguous() {
+        // [1,4] i32 = [10,20,30,40] split pe axa 1 -> [10,20] și [30,40].
+        let raw: Vec<u8> = [10i32, 20, 30, 40]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        let ins = [RefInput {
+            dtype: DType::I32,
+            shape: &[1, 4],
+            raw: &raw,
+        }];
+        let mut attrs = HashMap::new();
+        attrs.insert("axis".to_string(), Attribute::Int(1));
+        let outs = eval_node_multi(
+            "Split",
+            &[DType::I32, DType::I32],
+            &[vec![1, 2], vec![1, 2]],
+            &ins,
+            &attrs,
+        )
+        .unwrap();
+        assert_eq!(outs.len(), 2);
+        let as_i32 = |b: &[u8]| -> Vec<i32> {
+            b.chunks_exact(4)
+                .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect()
+        };
+        assert_eq!(as_i32(&outs[0].raw), vec![10, 20]);
+        assert_eq!(as_i32(&outs[1].raw), vec![30, 40]);
+    }
+
+    #[test]
+    fn split_axis0_outer() {
+        // [2,2] split pe axa 0 -> două [1,2]: [[1,2],[3,4]] -> [1,2] și [3,4].
+        let raw: Vec<u8> = [1i32, 2, 3, 4]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        let ins = [RefInput {
+            dtype: DType::I32,
+            shape: &[2, 2],
+            raw: &raw,
+        }];
+        let mut attrs = HashMap::new();
+        attrs.insert("axis".to_string(), Attribute::Int(0));
+        let outs = eval_node_multi(
+            "Split",
+            &[DType::I32, DType::I32],
+            &[vec![1, 2], vec![1, 2]],
+            &ins,
+            &attrs,
+        )
+        .unwrap();
+        let as_i32 = |b: &[u8]| -> Vec<i32> {
+            b.chunks_exact(4)
+                .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect()
+        };
+        assert_eq!(as_i32(&outs[0].raw), vec![1, 2]);
+        assert_eq!(as_i32(&outs[1].raw), vec![3, 4]);
+    }
 }

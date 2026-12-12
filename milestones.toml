@@ -24,3 +24,12 @@ dtypes = ["f64", "bf16", "f16"]
 [m4]
 models = ["m4_matmulinteger", "m4_qlinear_mlp", "m4_qdq_chain"]
 ops    = ["MatMulInteger", "QuantizeLinear", "DequantizeLinear", "QLinearMatMul"]
+
+# M5: infrastructură de acoperire. Fixturile mici merg pe iverilog; sim/max_cases
+# sunt citite de gate.sh din acest tabel (M5f). m5_gelu_ln rămâne `blocked`
+# (necesită Erf/Sqrt din M7, regula 3) și NU e în poartă încă.
+[m5]
+models    = ["m5_multi_out", "m5_shape_subgraph", "m5_opset_convert"]
+ops       = ["Split", "Shape", "Gather", "Concat", "Reshape"]
+sim       = "iverilog"
+max_cases = 40

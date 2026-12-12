@@ -41,6 +41,31 @@ pub enum Status {
     Stub,
 }
 
+/// Numărul de intrări declarat de un template.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Inputs {
+    /// Un număr fix de intrări.
+    Fixed(usize),
+    /// Număr variabil (Sum/Concat/Max/Min variadici). Emitterul leagă toate
+    /// intrările non-vide ale nodului.
+    Variadic,
+}
+
+impl Inputs {
+    /// Numărul minim de intrări de legat (pentru fixed = valoarea; variadic = 0).
+    pub fn min_count(&self) -> usize {
+        match self {
+            Inputs::Fixed(n) => *n,
+            Inputs::Variadic => 0,
+        }
+    }
+
+    /// Dacă e variadic.
+    pub fn is_variadic(&self) -> bool {
+        matches!(self, Inputs::Variadic)
+    }
+}
+
 /// Un template înregistrat, descris de manifest.toml.
 #[derive(Debug, Clone)]
 pub struct Template {
@@ -49,7 +74,10 @@ pub struct Template {
     pub sig: String,
     pub module: String,
     pub deps: Vec<String>,
-    pub inputs: usize,
+    pub inputs: Inputs,
+    /// Numărul de ieșiri (implicit 1). Multi-output (M5e): portul 0 e `out_*`,
+    /// restul `out1_*`, `out2_*`.
+    pub outputs: usize,
     pub params: Vec<String>,
     pub class: OpClass,
     pub acc: Option<String>,
@@ -175,11 +203,6 @@ fn parse_manifest(path: &Path, dir: &Path) -> Result<Template> {
                 Error::Graph(format!("manifest {path:?}: lipsește câmpul string {key:?}"))
             })
     };
-    let get_int = |key: &str| -> Result<i64> {
-        tbl.get(key)
-            .and_then(|v| v.as_integer())
-            .ok_or_else(|| Error::Graph(format!("manifest {path:?}: lipsește câmpul int {key:?}")))
-    };
 
     let string_array = |key: &str| -> Vec<String> {
         tbl.get(key)
@@ -218,12 +241,36 @@ fn parse_manifest(path: &Path, dir: &Path) -> Result<Template> {
         }
     };
 
+    // `inputs`: întreg fix sau șirul "variadic" (M5e).
+    let inputs = match tbl.get("inputs") {
+        Some(toml::Value::Integer(n)) => Inputs::Fixed(*n as usize),
+        Some(toml::Value::String(s)) if s == "variadic" => Inputs::Variadic,
+        Some(other) => {
+            return Err(Error::Graph(format!(
+                "manifest {path:?}: `inputs` trebuie întreg sau \"variadic\", am {other:?}"
+            )))
+        }
+        None => {
+            return Err(Error::Graph(format!(
+                "manifest {path:?}: lipsește câmpul `inputs`"
+            )))
+        }
+    };
+
+    // `outputs`: implicit 1.
+    let outputs = tbl
+        .get("outputs")
+        .and_then(|v| v.as_integer())
+        .map(|n| n as usize)
+        .unwrap_or(1);
+
     Ok(Template {
         op: get_str("op")?,
         sig: get_str("sig")?,
         module: get_str("module")?,
         deps: string_array("deps"),
-        inputs: get_int("inputs")? as usize,
+        inputs,
+        outputs,
         params: string_array("params"),
         class: OpClass::parse(&get_str("class")?)?,
         acc: tbl.get("acc").and_then(|v| v.as_str()).map(String::from),

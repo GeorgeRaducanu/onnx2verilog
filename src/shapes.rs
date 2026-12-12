@@ -285,6 +285,79 @@ pub fn check_node(graph: &Graph, node: &Node) -> Result<()> {
             }
             Ok(())
         }
+        "Split" => {
+            let data = node
+                .inputs
+                .first()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| Error::Shape {
+                    op: node.op_type.clone(),
+                    node: node.name.clone(),
+                    msg: "Split fără intrare de date".into(),
+                })?;
+            let outs: Vec<&String> = node.outputs.iter().filter(|s| !s.is_empty()).collect();
+            if outs.is_empty() {
+                return Err(Error::Shape {
+                    op: node.op_type.clone(),
+                    node: node.name.clone(),
+                    msg: "Split fără ieșiri".into(),
+                });
+            }
+            if let Some(a) = shape_of(data) {
+                let rank = a.len();
+                let axis_raw = match node.attributes.get("axis") {
+                    Some(crate::ir::Attribute::Int(v)) => *v,
+                    _ => 0,
+                };
+                let axis = if axis_raw < 0 {
+                    (rank as i64 + axis_raw) as usize
+                } else {
+                    axis_raw as usize
+                };
+                if axis >= rank.max(1) {
+                    return Err(Error::Shape {
+                        op: node.op_type.clone(),
+                        node: node.name.clone(),
+                        msg: format!("Split axis {axis} în afara rank {rank}"),
+                    });
+                }
+                let mut sum_axis = 0usize;
+                for o in &outs {
+                    if let Some(os) = shape_of(o) {
+                        if os.len() != rank {
+                            return Err(Error::Shape {
+                                op: node.op_type.clone(),
+                                node: node.name.clone(),
+                                msg: format!("Split: ieșire {os:?} rank ≠ intrare {a:?}"),
+                            });
+                        }
+                        for (ax, (&d_in, &d_out)) in a.iter().zip(os.iter()).enumerate() {
+                            if ax != axis && d_in != d_out {
+                                return Err(Error::Shape {
+                                    op: node.op_type.clone(),
+                                    node: node.name.clone(),
+                                    msg: format!(
+                                        "Split: dim {ax} diferă (in {d_in}, out {d_out}) pe axa non-split"
+                                    ),
+                                });
+                            }
+                        }
+                        sum_axis += os[axis];
+                    }
+                }
+                if sum_axis != a[axis] {
+                    return Err(Error::Shape {
+                        op: node.op_type.clone(),
+                        node: node.name.clone(),
+                        msg: format!(
+                            "Split: suma pe axa {axis} = {sum_axis} ≠ intrare {}",
+                            a[axis]
+                        ),
+                    });
+                }
+            }
+            Ok(())
+        }
         // Operatori fără regulă încă: nu validăm shape-ul aici.
         _ => Ok(()),
     }

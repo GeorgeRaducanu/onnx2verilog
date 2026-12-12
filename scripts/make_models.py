@@ -460,6 +460,22 @@ def m4_qlinear_mlp():
     return _finish(graph, "m4_qlinear_mlp")
 
 
+def m5_multi_out():
+    """Split([1,4] i32) pe axa 1 -> două ieșiri [1,2] (M5e multi-output).
+
+    Exercitează plumbing-ul de ieșiri multiple: un nod cu 2 ieșiri, ambele
+    ieșiri de graf. Clasa E (copiere exactă)."""
+    x = helper.make_tensor_value_info("X", TensorProto.INT32, [1, 4])
+    y0 = helper.make_tensor_value_info("Y0", TensorProto.INT32, [1, 2])
+    y1 = helper.make_tensor_value_info("Y1", TensorProto.INT32, [1, 2])
+    # Fără intrarea `split`: împărțire egală în `num_outputs` părți (opset 18+).
+    node = helper.make_node(
+        "Split", ["X"], ["Y0", "Y1"], name="split0", axis=1, num_outputs=2
+    )
+    graph = helper.make_graph([node], "m5_multi_out", [x], [y0, y1])
+    return _finish(graph, "m5_multi_out")
+
+
 MODELS = {
     "m0_add_relu": m0_add_relu,
     "m1_mlp_i32": m1_mlp_i32,
@@ -480,6 +496,7 @@ MODELS = {
     "m4_matmulinteger": m4_matmulinteger,
     "m4_qdq_chain": m4_qdq_chain,
     "m4_qlinear_mlp": m4_qlinear_mlp,
+    "m5_multi_out": m5_multi_out,
 }
 for _dt in ["f32", "f64", "f16", "bf16", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bool"]:
     MODELS[f"m1_identity_{_dt}"] = _make_identity(_dt)

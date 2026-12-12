@@ -101,16 +101,20 @@ fn emit_port_muxes(s: &mut String, graph: &Graph, plan: &MemPlan) -> Result<()> 
     }
     s.push('\n');
 
-    // Scrierea: producătorul fiecărui tensor canonic (un nod de calcul).
+    // Scrierea: producătorul fiecărui tensor canonic. Un nod cu N ieșiri scrie
+    // în N memorii; portul de ieșire j al op-ului k scrie memoria canonică a
+    // ieșirii j. Cheie: tensor canonic -> (k, j).
     s.push_str("    // --- Scriere: producătorul fiecărui tensor ---\n");
-    let mut producer: Map<String, usize> = Map::new();
+    let mut producer: Map<String, (usize, usize)> = Map::new();
     for (k, &ni) in plan.compute_order.iter().enumerate() {
         let node = &graph.nodes[ni];
-        if let Some(out) = node.outputs.first() {
-            if !out.is_empty() {
-                // Memoria scrisă e cea canonică a ieșirii nodului.
-                producer.insert(plan.alias.canonical(out).to_string(), k);
+        let mut j = 0usize;
+        for out in &node.outputs {
+            if out.is_empty() {
+                continue;
             }
+            producer.insert(plan.alias.canonical(out).to_string(), (k, j));
+            j += 1;
         }
     }
 
@@ -140,12 +144,12 @@ fn emit_port_muxes(s: &mut String, graph: &Graph, plan: &MemPlan) -> Result<()> 
         s.push_str("        end\n");
     }
     // ieșirile nodurilor: scrise de op în timpul RUN, în memoria canonică
-    for (name, kop) in &producer {
+    for (name, (kop, j)) in &producer {
         let m = sanitize(name);
         s.push_str(&format!("        if (seq_state == ST_RUN_{kop}) begin\n"));
-        s.push_str(&format!("            {m}_wr_en = op{kop}_out_we;\n"));
-        s.push_str(&format!("            {m}_wr_addr = op{kop}_out_addr;\n"));
-        s.push_str(&format!("            {m}_wr_data = op{kop}_out_wdata;\n"));
+        s.push_str(&format!("            {m}_wr_en = op{kop}_out{j}_we;\n"));
+        s.push_str(&format!("            {m}_wr_addr = op{kop}_out{j}_addr;\n"));
+        s.push_str(&format!("            {m}_wr_data = op{kop}_out{j}_wdata;\n"));
         s.push_str("        end\n");
     }
     s.push_str("    end\n\n");

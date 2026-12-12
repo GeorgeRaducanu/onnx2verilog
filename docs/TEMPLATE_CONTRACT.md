@@ -22,6 +22,19 @@ module o2v_<op>_<sig> #( /* parametri din manifest, doar întregi */ ) (
   shape-uri și strides pe rank 4 (stride 0 pe axele de broadcast), atribute ca
   biți bruți. Lista furnizorilor se extinde doar prin rețeta de mai jos.
 
+### Ieșiri multiple și intrări variadice (M5e)
+
+- **Multi-output.** Un template declară `outputs = N` în manifest (implicit 1).
+  Portul de ieșire 0 păstrează numele clasice `out_addr`/`out_wdata`/`out_we`
+  (compat cu toate template-urile M0–M4); porturile 1+ sunt `out1_*`, `out2_*`.
+  `ref`-ul întoarce `N` ieșiri (`eval_node_multi` în `src/refs/mod.rs`), în
+  ordinea ieșirilor non-vide ale nodului. Emitterul leagă fiecare port la
+  memoria canonică a ieșirii corespunzătoare. Exemplu: `Split` (`o2v_split2`).
+- **Intrări variadice.** `inputs = "variadic"` în manifest (în loc de un întreg):
+  emitterul leagă toate intrările non-vide ale nodului (`Sum`/`Concat`/`Max`/
+  `Min` cu N argumente). `inputs = K` (întreg) rămâne pentru un număr fix, cu
+  intrările opționale de la coadă legate la 0.
+
 ## Structura unui template
 
 ```

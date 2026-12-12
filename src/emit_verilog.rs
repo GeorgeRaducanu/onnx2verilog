@@ -374,6 +374,10 @@ fn emit_op_instance(
     let out_t = &graph.tensors[out_name];
     let ins: Vec<&String> = node.inputs.iter().filter(|x| !x.is_empty()).collect();
 
+    // Ieșirile non-vide ale nodului (multi-output M5e). Portul 0 = `out_*`,
+    // restul `out1_*`, `out2_*`.
+    let outs: Vec<&String> = node.outputs.iter().filter(|x| !x.is_empty()).collect();
+
     // Parametrii vin din furnizorii modulari (src/params.rs).
     let params = crate::params::provide(graph, node, out_t.dtype)?;
 
@@ -385,11 +389,16 @@ fn emit_op_instance(
         s.push_str(&format!("    wire [{}:0] op{k}_in{ii}_addr;\n", aw - 1));
         s.push_str(&format!("    wire [{}:0] op{k}_in{ii}_rdata;\n", w - 1));
     }
-    let ow = out_t.dtype.bits();
-    let oaw = addr_width(out_t.numel());
-    s.push_str(&format!("    wire [{}:0] op{k}_out_addr;\n", oaw - 1));
-    s.push_str(&format!("    wire [{}:0] op{k}_out_wdata;\n", ow - 1));
-    s.push_str(&format!("    wire op{k}_out_we;\n"));
+    for (jj, o) in outs.iter().enumerate() {
+        let ot = &graph.tensors[o.as_str()];
+        let ow = ot.dtype.bits();
+        let oaw = addr_width(ot.numel());
+        let suf = out_suffix(jj);
+        s.push_str(&format!("    wire [{}:0] op{k}_out{jj}_addr;\n", oaw - 1));
+        s.push_str(&format!("    wire [{}:0] op{k}_out{jj}_wdata;\n", ow - 1));
+        s.push_str(&format!("    wire op{k}_out{jj}_we;\n"));
+        let _ = suf;
+    }
 
     s.push_str(&format!("    {} #(\n", t.module));
     for (i, (pname, pval)) in params.iter().enumerate() {
@@ -408,20 +417,40 @@ fn emit_op_instance(
     }
     // Porturi de intrare declarate de template dar absente din nod (ex. bias C
     // opțional la Gemm): adresa lăsată deschisă, rdata legat la 0
-    // (§6: intrare opțională absentă => HAS=0, legată la 0).
-    if t.inputs > ins.len() {
-        for ii in ins.len()..t.inputs {
+    // (§6: intrare opțională absentă => HAS=0, legată la 0). Doar la fix.
+    let min_in = t.inputs.min_count();
+    if min_in > ins.len() {
+        for ii in ins.len()..min_in {
+            // lățimea portului absent = lățimea ieșirii 0 (contract).
+            let ow = out_t.dtype.bits();
             s.push_str(&format!(
                 "        .in{ii}_addr(), .in{ii}_rdata({{{ow}{{1'b0}}}}),\n"
             ));
         }
     }
-    s.push_str(&format!(
-        "        .out_addr(op{k}_out_addr), .out_wdata(op{k}_out_wdata), .out_we(op{k}_out_we)\n"
-    ));
+    // Porturi de ieșire. Portul 0 folosește numele clasice `out_*` (compat cu
+    // toate template-urile M0–M4); porturile 1+ folosesc `out1_*`, `out2_*`.
+    let mut out_lines: Vec<String> = Vec::new();
+    for (jj, _o) in outs.iter().enumerate() {
+        let suf = out_suffix(jj);
+        out_lines.push(format!(
+            "        .out{suf}_addr(op{k}_out{jj}_addr), .out{suf}_wdata(op{k}_out{jj}_wdata), .out{suf}_we(op{k}_out{jj}_we)"
+        ));
+    }
+    s.push_str(&out_lines.join(",\n"));
+    s.push('\n');
     s.push_str("    );\n");
 
     Ok(())
+}
+
+/// Sufixul portului de ieșire: portul 0 e „" (nume `out_*`), restul „1","2",...
+fn out_suffix(j: usize) -> String {
+    if j == 0 {
+        String::new()
+    } else {
+        j.to_string()
+    }
 }
 
 include!("emit_verilog_glue.rs");

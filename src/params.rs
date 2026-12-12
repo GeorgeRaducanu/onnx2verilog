@@ -190,6 +190,52 @@ pub fn ew_unary(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
     ])
 }
 
+/// Parametrii `Split` cu 2 ieșiri (schelet `o2v_split2`), M5e multi-output.
+///
+/// v0.1: suportă doar cazul în care dimensiunile DINAINTEA axei sunt toate 1
+/// (deci „outer == 1"), ca ieșirile să fie blocuri contigue în memoria plată
+/// (ex. `[1,4]` split pe axa 1 în `[1,2]`+`[1,2]`). Altfel, eroare clară —
+/// cazul strided (outer>1) cere un generator de adrese și intră într-un
+/// milestone ulterior (M6 `o2v_indexmap_copy`).
+pub fn split(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
+    let ins = inputs(node, 1)?;
+    let a = tensor(graph, ins[0], node)?;
+    let outs: Vec<&String> = node.outputs.iter().filter(|s| !s.is_empty()).collect();
+    if outs.len() != 2 {
+        return Err(Error::Unsupported(format!(
+            "o2v_split2 suportă exact 2 ieșiri în v0.1, nodul {:?} are {}",
+            node.name,
+            outs.len()
+        )));
+    }
+    let rank = a.shape.len();
+    let axis = match node.attributes.get("axis") {
+        Some(crate::ir::Attribute::Int(v)) if *v < 0 => (rank as i64 + *v) as usize,
+        Some(crate::ir::Attribute::Int(v)) => *v as usize,
+        _ => 0,
+    };
+    // outer = produsul dimensiunilor dinaintea axei.
+    let outer: usize = a.shape.get(..axis).map(|s| s.iter().product()).unwrap_or(1);
+    if outer != 1 {
+        return Err(Error::Unsupported(format!(
+            "o2v_split2: axa {axis} cu outer={outer}>1 (strided) nu e suportată în v0.1 (nod {:?})",
+            node.name
+        )));
+    }
+    let o0 = tensor(graph, outs[0], node)?;
+    let o1 = tensor(graph, outs[1], node)?;
+    let n0 = o0.numel();
+    let n1 = o1.numel();
+    Ok(vec![
+        ("W".into(), a.dtype.bits() as i64),
+        ("N0".into(), n0 as i64),
+        ("N1".into(), n1 as i64),
+        ("AW_IN0".into(), addr_width(a.numel()) as i64),
+        ("AW_OUT0".into(), addr_width(n0) as i64),
+        ("AW_OUT1".into(), addr_width(n1) as i64),
+    ])
+}
+
 /// Parametrii `Cast` între întregi (schelet `o2v_cast_int`): lățimi + semn sursă.
 pub fn cast_int(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
     let ins = inputs(node, 1)?;
@@ -253,6 +299,7 @@ pub fn provide(graph: &Graph, node: &Node, _out_dtype: DType) -> Result<Vec<(Str
         "QuantizeLinear" => return quantize_linear(graph, node),
         "DequantizeLinear" => return dequantize_linear(graph, node),
         "QLinearMatMul" => return qlinear_matmul(graph, node),
+        "Split" => return split(graph, node),
         _ => {}
     }
 
