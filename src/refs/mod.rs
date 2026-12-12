@@ -75,6 +75,9 @@ pub fn eval_node_multi(
     if op == "Where" {
         return Ok(vec![where_op(out_dtype, out_shape, inputs)?]);
     }
+    if op == "Gather" {
+        return Ok(vec![gather(out_dtype, out_shape, inputs, attrs)?]);
+    }
 
     // Operatorii cuantizați au layout-uri proprii de intrare (scale/zero-point)
     // și nu se încadrează în împărțirea float/int după dtype-ul de ieșire; îi
@@ -238,6 +241,83 @@ fn where_op(out_dtype: DType, out_shape: &[usize], inputs: &[RefInput]) -> Resul
         shape: out_shape.to_vec(),
         raw: out,
     })
+}
+
+/// `Gather(data, indices, axis=0)`: out[idx..., inner...] = data[indices[...], inner...].
+/// v0.1: axis 0 (embedding). indici i32/i64. Clasa E.
+fn gather(
+    out_dtype: DType,
+    out_shape: &[usize],
+    inputs: &[RefInput],
+    attrs: &std::collections::HashMap<String, Attribute>,
+) -> Result<RefOutput> {
+    if inputs.len() < 2 {
+        return Err(Error::Graph(format!(
+            "Gather: aștept 2 intrări, am {}",
+            inputs.len()
+        )));
+    }
+    let (data, idx) = (&inputs[0], &inputs[1]);
+    let axis = attr_i64(attrs, "axis", 0);
+    if axis != 0 && axis != -(data.shape.len() as i64) {
+        return Err(Error::Unsupported(format!(
+            "Gather: axis {axis} (doar 0 în v0.1 M6)"
+        )));
+    }
+    let bytes = out_dtype.bytes();
+    let dim0 = data.shape.first().copied().unwrap_or(1) as i64;
+    let inner: usize = data.shape.get(1..).map(|s| s.iter().product()).unwrap_or(1);
+    let n_idx: usize = idx.shape.iter().product::<usize>().max(1);
+    let indices = read_idx(idx)?;
+    let mut out = vec![0u8; n_idx * inner * bytes];
+    for (g, &i_raw) in indices.iter().enumerate().take(n_idx) {
+        let i = if i_raw < 0 { i_raw + dim0 } else { i_raw };
+        if i < 0 || i >= dim0 {
+            return Err(Error::Graph(format!(
+                "Gather: index {i_raw} în afara [0,{dim0})"
+            )));
+        }
+        let src = i as usize * inner * bytes;
+        let dst = g * inner * bytes;
+        out[dst..dst + inner * bytes].copy_from_slice(&data.raw[src..src + inner * bytes]);
+    }
+    Ok(RefOutput {
+        dtype: out_dtype,
+        shape: out_shape.to_vec(),
+        raw: out,
+    })
+}
+
+/// Citește indicii (i32/i64) ai unui RefInput ca i64.
+fn read_idx(t: &RefInput) -> Result<Vec<i64>> {
+    let mut out = Vec::new();
+    match t.dtype {
+        DType::I64 => {
+            for c in t.raw.chunks(8) {
+                if c.len() == 8 {
+                    let mut b = [0u8; 8];
+                    b.copy_from_slice(c);
+                    out.push(i64::from_le_bytes(b));
+                }
+            }
+        }
+        DType::I32 => {
+            for c in t.raw.chunks(4) {
+                if c.len() == 4 {
+                    let mut b = [0u8; 4];
+                    b.copy_from_slice(c);
+                    out.push(i32::from_le_bytes(b) as i64);
+                }
+            }
+        }
+        other => {
+            return Err(Error::Graph(format!(
+                "Gather: indici {} nesuportați (i32/i64)",
+                other.name()
+            )))
+        }
+    }
+    Ok(out)
 }
 
 /// Dispecerul float/int pentru operatorii cu o singură ieșire (fără cuantizare).

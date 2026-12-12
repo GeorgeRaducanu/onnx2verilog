@@ -37,7 +37,7 @@ max_cases = 40
 # M6: mișcare de date. o2v_indexmap_copy (Transpose/Slice/Pad/Tile/Expand),
 # o2v_concat2, o2v_split2, o2v_where. Toți clasa E, exact față de oracol.
 [m6]
-models    = ["m6_transpose", "m6_pad_slice", "m6_tile_expand", "m6_where_mask", "m6_shuffle"]
-ops       = ["Transpose", "Slice", "Pad", "Tile", "Expand", "Concat", "Split", "Where"]
+models    = ["m6_transpose", "m6_pad_slice", "m6_tile_expand", "m6_where_mask", "m6_shuffle", "m6_embedding"]
+ops       = ["Transpose", "Slice", "Pad", "Tile", "Expand", "Concat", "Split", "Where", "Gather"]
 sim       = "iverilog"
 max_cases = 40

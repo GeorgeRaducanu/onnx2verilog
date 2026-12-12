@@ -1,0 +1,11 @@
+op      = "Gather"
+sig     = "*"
+module  = "o2v_gather"
+deps    = []
+inputs  = 2
+outputs = 1
+params  = ["W", "IW", "INNER", "NUMEL", "AW_IN0", "AW_IN1", "AW_OUT"]
+class   = "E"
+opset   = [1, 21]
+special = false
+status  = "ready"

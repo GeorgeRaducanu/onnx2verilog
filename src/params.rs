@@ -236,6 +236,34 @@ pub fn split(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
     ])
 }
 
+/// Parametrii `Gather` axis 0 cu indici runtime (schelet `o2v_gather`), M6.
+pub fn gather(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
+    let ins = inputs(node, 2)?;
+    let out_t = output(graph, node)?;
+    let data = tensor(graph, ins[0], node)?;
+    let idx = tensor(graph, ins[1], node)?;
+    let axis = match node.attributes.get("axis") {
+        Some(crate::ir::Attribute::Int(v)) => *v,
+        _ => 0,
+    };
+    if axis != 0 && axis != -(data.shape.len() as i64) {
+        return Err(Error::Unsupported(format!(
+            "o2v_gather: axis {axis} (doar 0 în v0.1 M6, nod {:?})",
+            node.name
+        )));
+    }
+    let inner: usize = data.shape.get(1..).map(|s| s.iter().product()).unwrap_or(1);
+    Ok(vec![
+        ("W".into(), out_t.dtype.bits() as i64),
+        ("IW".into(), idx.dtype.bits() as i64),
+        ("INNER".into(), inner.max(1) as i64),
+        ("NUMEL".into(), out_t.numel() as i64),
+        ("AW_IN0".into(), addr_width(data.numel()) as i64),
+        ("AW_IN1".into(), addr_width(idx.numel()) as i64),
+        ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
+    ])
+}
+
 /// Parametrii `Concat` cu 2 intrări (schelet `o2v_concat2`), M6.
 ///
 /// v0.1: suportă doar `outer == 1` pe axa de concatenare (blocuri contigue),
@@ -384,6 +412,7 @@ pub fn provide(graph: &Graph, node: &Node, _out_dtype: DType) -> Result<Vec<(Str
         "Split" => return split(graph, node),
         "Where" => return where_params(graph, node),
         "Concat" => return concat2(graph, node),
+        "Gather" => return gather(graph, node),
         _ => {}
     }
 

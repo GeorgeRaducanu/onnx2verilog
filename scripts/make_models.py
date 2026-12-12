@@ -19,7 +19,7 @@ MODELS_DIR = os.path.join(ROOT, "models")
 OPSET = 20
 
 
-def _finish(graph, name):
+def _finish(graph, name, golden_args=None):
     model = helper.make_model(
         graph, opset_imports=[helper.make_opsetid("", OPSET)]
     )
@@ -30,6 +30,15 @@ def _finish(graph, name):
     os.makedirs(MODELS_DIR, exist_ok=True)
     path = os.path.join(MODELS_DIR, name + ".onnx")
     onnx.save(model, path)
+    # Sidecar cu argumente pentru make_golden (ex. --imax pentru indici, --frange
+    # pentru Cast). Scris aici ca modelul să fie reproductibil în poartă/CI
+    # (models/ e gitignored, deci sidecarul trebuie regenerat odată cu modelul).
+    ga_path = os.path.join(MODELS_DIR, name + ".golden_args")
+    if golden_args:
+        with open(ga_path, "w") as f:
+            f.write(golden_args + "\n")
+    elif os.path.exists(ga_path):
+        os.remove(ga_path)
     print(f"make_models: {path}")
     return path
 
@@ -596,6 +605,21 @@ def m6_shuffle():
     return _finish(graph, "m6_shuffle")
 
 
+def m6_embedding():
+    """Gather(table[5,4] f32, ids[3] i64) axis=0 -> [3,4] (M6 embedding).
+    Indicii sunt intrare runtime; tabela e inițializer. Clasa E."""
+    import numpy as _np
+    rng = _np.random.default_rng(6)
+    table = rng.standard_normal((5, 4)).astype(_np.float32)
+    tbl = helper.make_tensor("table", TensorProto.FLOAT, [5, 4], table.flatten().tolist())
+    ids = helper.make_tensor_value_info("ids", TensorProto.INT64, [3])
+    y = helper.make_tensor_value_info("Y", TensorProto.FLOAT, [3, 4])
+    node = helper.make_node("Gather", ["table", "ids"], ["Y"], name="gather0", axis=0)
+    graph = helper.make_graph([node], "m6_embedding", [ids], [y], initializer=[tbl])
+    # Indicii trebuie să rămână în [0,5); edge/special ar ieși din domeniu.
+    return _finish(graph, "m6_embedding", golden_args="--kinds random --imax 5")
+
+
 MODELS = {
     "m0_add_relu": m0_add_relu,
     "m1_mlp_i32": m1_mlp_i32,
@@ -624,6 +648,7 @@ MODELS = {
     "m6_tile_expand": m6_tile_expand,
     "m6_where_mask": m6_where_mask,
     "m6_shuffle": m6_shuffle,
+    "m6_embedding": m6_embedding,
 }
 for _dt in ["f32", "f64", "f16", "bf16", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bool"]:
     MODELS[f"m1_identity_{_dt}"] = _make_identity(_dt)

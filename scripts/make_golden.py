@@ -58,8 +58,11 @@ def int_limits(enum):
     return int(info.min), int(info.max)
 
 
-def gen_random(rng, enum, shape, n, frange=None):
-    """n mostre de forma `shape` pentru dtype."""
+def gen_random(rng, enum, shape, n, frange=None, imax=None):
+    """n mostre de forma `shape` pentru dtype.
+
+    `imax`: dacă e dat, intrările întregi sunt uniforme în [0, imax) — util pentru
+    tensori de indici (Gather) care trebuie să rămână în domeniul valid."""
     numel = int(np.prod(shape)) if shape else 1
     name = dtype_name(enum)
     cases = []
@@ -71,7 +74,10 @@ def gen_random(rng, enum, shape, n, frange=None):
         nd = np_dtype(enum)
         bits = DTYPE_INFO[enum][1]
         for _ in range(n):
-            if bits >= 64:
+            if imax is not None:
+                vals = rng.integers(0, int(imax), size=numel)
+                cases.append(vals.astype(nd).reshape(shape))
+            elif bits >= 64:
                 # rng.integers nu acoperă tot domeniul pe 64b; generăm biți bruți.
                 raw = rng.integers(0, 256, size=numel * 8, dtype=np.uint8)
                 u = raw.view(np.uint64)[:numel]
@@ -236,6 +242,13 @@ def main():
     ap.add_argument("--random", type=int, default=50)
     ap.add_argument("--kinds", default="random,edge")
     ap.add_argument(
+        "--imax",
+        type=int,
+        default=None,
+        help="dacă e dat, intrările întregi random sunt uniforme în [0, imax) — "
+        "pentru tensori de indici (Gather) care trebuie să rămână valizi",
+    )
+    ap.add_argument(
         "--frange",
         type=float,
         default=None,
@@ -266,7 +279,7 @@ def main():
     for name, enum, shape in ins:
         col = []
         if "random" in kinds:
-            col += gen_random(rng, enum, shape, args.random, frange=args.frange)
+            col += gen_random(rng, enum, shape, args.random, frange=args.frange, imax=args.imax)
         if "edge" in kinds:
             col += gen_edge(enum, shape)
         if "special" in kinds:
