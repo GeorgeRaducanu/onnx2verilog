@@ -13,6 +13,9 @@ PY="$ROOT/.venv/bin/python"
 NAME="${1:?dă numele modelului, ex. m0_add_relu}"
 OUT="${2:-out/$NAME}"
 DUMP="${3:-}"   # al treilea argument "dump" activează --dump-all / --per-node
+# Backend de simulare: iverilog (implicit) sau verilator. Poate fi dat și prin
+# variabila de mediu O2V_SIM (folosită de gate.sh din milestones.toml).
+SIM="${4:-${O2V_SIM:-iverilog}}"
 MODEL="models/$NAME.onnx"
 VEC="models/$NAME.vectors.json"
 
@@ -35,6 +38,10 @@ EXTRA_GOLDEN=""
 if [ -f "models/$NAME.golden_args" ]; then
   EXTRA_GOLDEN="$(cat "models/$NAME.golden_args")"
 fi
+# Cap pe numărul de cazuri random (max_cases din milestones.toml, via gate.sh).
+if [ -n "${O2V_MAX_CASES:-}" ]; then
+  EXTRA_GOLDEN="$EXTRA_GOLDEN --random $O2V_MAX_CASES"
+fi
 if [ ! -f "$VEC" ]; then
   "$PY" scripts/make_golden.py "$MODEL" --out "$VEC" $GOLDEN_ARG $EXTRA_GOLDEN
 fi
@@ -42,13 +49,36 @@ fi
 # 2. Compilează în Verilog + vectori + testbench.
 cargo run -q -- compile "$MODEL" --out-dir "$OUT" --vectors "$VEC" $DUMP_ARG
 
-# 3. Compilează Verilog cu iverilog (toate fișierele .v din OUT).
+# 3. Compilează + simulează Verilog cu backend-ul ales.
 cd "$OUT"
 VFILES=$(ls ./*.v)
-iverilog -g2001 -o sim.vvp $VFILES
-
-# 4. Simulează.
-vvp sim.vvp | tee sim.log
+case "$SIM" in
+  iverilog)
+    iverilog -g2001 -o sim.vvp $VFILES
+    # 4. Simulează.
+    vvp sim.vvp | tee sim.log
+    ;;
+  verilator)
+    # Verilator ≥5 (--binary). Testbench-ul folosește #delay, deci --timing.
+    # Warning-urile sunt stilistice (lățimi calculate în Rust, multidriven prin
+    # mux-uri always@(*), timescale doar pe tb); le tăcem, nu afectează semantica.
+    if ! command -v verilator >/dev/null 2>&1; then
+      echo "verilator lipsă; comută pe iverilog sau instalează-l (doctor.sh)." >&2
+      exit 2
+    fi
+    rm -rf obj_dir
+    verilator --binary --timing --top-module tb_top -o vsim \
+      -Wno-TIMESCALEMOD -Wno-WIDTH -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
+      -Wno-CASEINCOMPLETE -Wno-UNOPTFLAT -Wno-MULTIDRIVEN -Wno-BLKANDNBLK \
+      $VFILES
+    # 4. Simulează (binarul scrie sim_out.hex în cwd).
+    ./obj_dir/vsim | tee sim.log
+    ;;
+  *)
+    echo "backend de simulare necunoscut: $SIM (iverilog|verilator)" >&2
+    exit 2
+    ;;
+esac
 
 # 5. Verifică (RTL vs ref, ref vs oracol).
 cd "$ROOT"
