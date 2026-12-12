@@ -1,0 +1,11 @@
+op      = "Pad"
+sig     = "*"
+module  = "o2v_indexmap_copy"
+deps    = ["lib/o2v_indexmap_copy.v"]
+inputs  = 1
+outputs = 1
+params  = ["W", "NUMEL", "NUMEL_IN", "HAS_PAD", "PAD_VAL", "AW_IN0", "AW_IDX", "AW_OUT"]
+class   = "E"
+opset   = [2, 21]
+special = false
+status  = "ready"

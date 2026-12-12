@@ -529,6 +529,46 @@ def m6_transpose():
     return _finish(graph, "m6_transpose")
 
 
+def m6_pad_slice():
+    """Pad apoi Slice pe f32 (M6). X[2,3] -> Pad [0,1]/[0,1] -> [2,5] const 0 ->
+    Slice [:, 1:4] -> [2,3]. Toate index-map, clasa E."""
+    x = helper.make_tensor_value_info("X", TensorProto.FLOAT, [2, 3])
+    y = helper.make_tensor_value_info("Y", TensorProto.FLOAT, [2, 3])
+    # Pad: pads = [begin_axa0, begin_axa1, end_axa0, end_axa1] = [0,1,0,1] -> [2,5]
+    pads = helper.make_tensor("pads", TensorProto.INT64, [4], [0, 1, 0, 1])
+    cval = helper.make_tensor("cval", TensorProto.FLOAT, [], [0.0])
+    # Slice pe axa 1: start=1, end=4, axes=[1], steps=[1] -> coloanele 1..4 -> [2,3]
+    starts = helper.make_tensor("starts", TensorProto.INT64, [1], [1])
+    ends = helper.make_tensor("ends", TensorProto.INT64, [1], [4])
+    axes = helper.make_tensor("axes", TensorProto.INT64, [1], [1])
+    nodes = [
+        helper.make_node("Pad", ["X", "pads", "cval"], ["P"], name="pad0", mode="constant"),
+        helper.make_node("Slice", ["P", "starts", "ends", "axes"], ["Y"], name="slice0"),
+    ]
+    graph = helper.make_graph(
+        nodes, "m6_pad_slice", [x], [y],
+        initializer=[pads, cval, starts, ends, axes],
+    )
+    return _finish(graph, "m6_pad_slice")
+
+
+def m6_tile_expand():
+    """Tile apoi Expand pe i32 (M6). X[1,3] -> Tile [2,1] -> [2,3] -> Expand [2,3].
+    (Expand la aceeași formă e identitate aici; verifică broadcast pe axă 1.)"""
+    x = helper.make_tensor_value_info("X", TensorProto.INT32, [1, 3])
+    y = helper.make_tensor_value_info("Y", TensorProto.INT32, [2, 3])
+    repeats = helper.make_tensor("repeats", TensorProto.INT64, [2], [2, 1])
+    shp = helper.make_tensor("eshape", TensorProto.INT64, [2], [2, 3])
+    nodes = [
+        helper.make_node("Tile", ["X", "repeats"], ["T"], name="tile0"),
+        helper.make_node("Expand", ["T", "eshape"], ["Y"], name="expand0"),
+    ]
+    graph = helper.make_graph(
+        nodes, "m6_tile_expand", [x], [y], initializer=[repeats, shp]
+    )
+    return _finish(graph, "m6_tile_expand")
+
+
 MODELS = {
     "m0_add_relu": m0_add_relu,
     "m1_mlp_i32": m1_mlp_i32,
@@ -553,6 +593,8 @@ MODELS = {
     "m5_shape_subgraph": m5_shape_subgraph,
     "m5_opset_convert": m5_opset_convert,
     "m6_transpose": m6_transpose,
+    "m6_pad_slice": m6_pad_slice,
+    "m6_tile_expand": m6_tile_expand,
 }
 for _dt in ["f32", "f64", "f16", "bf16", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bool"]:
     MODELS[f"m1_identity_{_dt}"] = _make_identity(_dt)

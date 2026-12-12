@@ -12,11 +12,17 @@
 fn node_read_ports(node: &Node, plan: &MemPlan) -> Vec<(String, usize)> {
     let mut used: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut out = Vec::new();
+    // Operatorii index-map citesc hardware DOAR intrarea de date (prima non-vidă);
+    // restul (starts/ends/pads/...) sunt inițializeri la compilare, nu porturi.
+    let data_only = crate::indexmap::is_static_indexmap(&node.op_type);
     for inp in node.inputs.iter().filter(|s| !s.is_empty()) {
         let canon = plan.alias.canonical(inp).to_string();
         let p = used.entry(canon.clone()).or_insert(0);
         out.push((canon, *p));
         *p += 1;
+        if data_only {
+            break;
+        }
     }
     out
 }

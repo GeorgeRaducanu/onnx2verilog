@@ -407,7 +407,18 @@ fn emit_op_instance(
     let _ = plan;
     let out_name = &node.outputs[0];
     let out_t = &graph.tensors[out_name];
-    let ins: Vec<&String> = node.inputs.iter().filter(|x| !x.is_empty()).collect();
+    // Pentru operatorii index-map, DOAR intrarea de date (prima non-vidă) e port
+    // hardware (`in0`); restul (starts/ends/pads/perm) sunt inițializeri consumate
+    // la compilare de furnizorul de hartă. Altfel, toate intrările non-vide.
+    let ins: Vec<&String> = if idx_map.is_some() {
+        node.inputs
+            .iter()
+            .find(|x| !x.is_empty())
+            .into_iter()
+            .collect()
+    } else {
+        node.inputs.iter().filter(|x| !x.is_empty()).collect()
+    };
 
     // Ieșirile non-vide ale nodului (multi-output M5e). Portul 0 = `out_*`,
     // restul `out1_*`, `out2_*`.
