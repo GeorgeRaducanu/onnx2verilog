@@ -1,0 +1,11 @@
+op      = "Concat"
+sig     = "*"
+module  = "o2v_concat2"
+deps    = []
+inputs  = 2
+outputs = 1
+params  = ["W", "N0", "N1", "AW_IN0", "AW_IN1", "AW_OUT"]
+class   = "E"
+opset   = [4, 21]
+special = false
+status  = "ready"

@@ -236,6 +236,50 @@ pub fn split(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
     ])
 }
 
+/// Parametrii `Concat` cu 2 intrări (schelet `o2v_concat2`), M6.
+///
+/// v0.1: suportă doar `outer == 1` pe axa de concatenare (blocuri contigue),
+/// ca `o2v_split2`. Altfel, eroare clară (cazul strided → `o2v_indexmap_copy`
+/// multi-sursă, iterație ulterioară).
+pub fn concat2(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
+    let ins: Vec<&String> = node.inputs.iter().filter(|s| !s.is_empty()).collect();
+    if ins.len() != 2 {
+        return Err(Error::Unsupported(format!(
+            "o2v_concat2 suportă exact 2 intrări în v0.1, nodul {:?} are {}",
+            node.name,
+            ins.len()
+        )));
+    }
+    let out_t = output(graph, node)?;
+    let a = tensor(graph, ins[0], node)?;
+    let b = tensor(graph, ins[1], node)?;
+    let rank = out_t.shape.len();
+    let axis = match node.attributes.get("axis") {
+        Some(crate::ir::Attribute::Int(v)) if *v < 0 => (rank as i64 + *v) as usize,
+        Some(crate::ir::Attribute::Int(v)) => *v as usize,
+        _ => 0,
+    };
+    let outer: usize = out_t
+        .shape
+        .get(..axis)
+        .map(|s| s.iter().product())
+        .unwrap_or(1);
+    if outer != 1 {
+        return Err(Error::Unsupported(format!(
+            "o2v_concat2: axa {axis} cu outer={outer}>1 (strided) nesuportată în v0.1 (nod {:?})",
+            node.name
+        )));
+    }
+    Ok(vec![
+        ("W".into(), out_t.dtype.bits() as i64),
+        ("N0".into(), a.numel() as i64),
+        ("N1".into(), b.numel() as i64),
+        ("AW_IN0".into(), addr_width(a.numel()) as i64),
+        ("AW_IN1".into(), addr_width(b.numel()) as i64),
+        ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
+    ])
+}
+
 /// Parametrii `Where` (schelet `o2v_where`): broadcast rank-4 pentru cond/X/Y.
 pub fn where_params(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
     let ins = inputs(node, 3)?;
@@ -339,6 +383,7 @@ pub fn provide(graph: &Graph, node: &Node, _out_dtype: DType) -> Result<Vec<(Str
         "QLinearMatMul" => return qlinear_matmul(graph, node),
         "Split" => return split(graph, node),
         "Where" => return where_params(graph, node),
+        "Concat" => return concat2(graph, node),
         _ => {}
     }
 

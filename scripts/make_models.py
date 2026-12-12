@@ -581,6 +581,21 @@ def m6_where_mask():
     return _finish(graph, "m6_where_mask")
 
 
+def m6_shuffle():
+    """Lanț de mișcare de date (M6): X[1,4] -> Split axa1 -> [1,2]+[1,2] ->
+    Concat axa1 (ordine inversată) -> [1,4] -> Transpose -> [4,1]. Clasa E."""
+    x = helper.make_tensor_value_info("X", TensorProto.FLOAT, [1, 4])
+    y = helper.make_tensor_value_info("Y", TensorProto.FLOAT, [4, 1])
+    nodes = [
+        helper.make_node("Split", ["X"], ["A", "B"], name="split0", axis=1, num_outputs=2),
+        # Concat în ordine inversată (B apoi A) ca să nu fie identitate trivială.
+        helper.make_node("Concat", ["B", "A"], ["C"], name="concat0", axis=1),
+        helper.make_node("Transpose", ["C"], ["Y"], name="t0", perm=[1, 0]),
+    ]
+    graph = helper.make_graph(nodes, "m6_shuffle", [x], [y])
+    return _finish(graph, "m6_shuffle")
+
+
 MODELS = {
     "m0_add_relu": m0_add_relu,
     "m1_mlp_i32": m1_mlp_i32,
@@ -608,6 +623,7 @@ MODELS = {
     "m6_pad_slice": m6_pad_slice,
     "m6_tile_expand": m6_tile_expand,
     "m6_where_mask": m6_where_mask,
+    "m6_shuffle": m6_shuffle,
 }
 for _dt in ["f32", "f64", "f16", "bf16", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bool"]:
     MODELS[f"m1_identity_{_dt}"] = _make_identity(_dt)

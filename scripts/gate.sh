@@ -12,7 +12,7 @@ PY="$ROOT/.venv/bin/python"
 TARGET="${1:?dă milestone-ul, ex. m0}"
 
 # Ordinea milestone-urilor (cumulat).
-ALL=(m0 m1 m2 m3 m4 m5)
+ALL=(m0 m1 m2 m3 m4 m5 m6)
 
 # Milestone-urile de rulat: toate până la TARGET inclusiv.
 TO_RUN=()

@@ -1,11 +1,11 @@
 op      = "Split"
-sig     = "i32->i32"
+sig     = "*"
 module  = "o2v_split2"
 deps    = []
 inputs  = 1
 outputs = 2
 params  = ["W", "N0", "N1", "AW_IN0", "AW_OUT0", "AW_OUT1"]
 class   = "E"
-opset   = [13, 20]
+opset   = [13, 21]
 special = false
 status  = "ready"
