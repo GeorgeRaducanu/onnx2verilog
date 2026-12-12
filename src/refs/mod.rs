@@ -81,6 +81,69 @@ pub fn eval_node_multi(
     Ok(vec![single])
 }
 
+/// Operatori index-map statici (M6): scrie `out[k] = in[map[k]]` (sau constanta
+/// de umplere la sentinelă) direct în `values`. `ref` == RTL fiindcă amândouă
+/// folosesc `indexmap::static_map`.
+fn eval_indexmap(
+    graph: &Graph,
+    node: &crate::ir::Node,
+    im: &crate::indexmap::IndexMap,
+    values: &mut std::collections::HashMap<String, Vec<u8>>,
+) -> Result<()> {
+    let in_name = node
+        .inputs
+        .iter()
+        .find(|s| !s.is_empty())
+        .ok_or_else(|| Error::Graph(format!("{}: fără intrare de date", node.op_type)))?;
+    let out_name = node
+        .outputs
+        .iter()
+        .find(|s| !s.is_empty())
+        .ok_or_else(|| Error::Graph(format!("{}: fără ieșire", node.op_type)))?;
+    let in_t = graph
+        .tensors
+        .get(in_name)
+        .ok_or_else(|| Error::Graph(format!("{}: tensor intrare necunoscut", node.op_type)))?;
+    let out_t = graph
+        .tensors
+        .get(out_name)
+        .ok_or_else(|| Error::Graph(format!("{}: tensor ieșire necunoscut", node.op_type)))?;
+    let bytes = out_t.dtype.bytes();
+    if in_t.dtype.bytes() != bytes {
+        return Err(Error::Graph(format!(
+            "{}: dtype intrare {} ≠ ieșire {} (index-map nu convertește)",
+            node.op_type,
+            in_t.dtype.name(),
+            out_t.dtype.name()
+        )));
+    }
+    let src = values
+        .get(in_name)
+        .ok_or_else(|| Error::Graph(format!("valoare lipsă pentru {in_name:?}")))?;
+    let numel_in = im.numel_in;
+    let mut out = vec![0u8; im.map.len() * bytes];
+    for (k, &srci) in im.map.iter().enumerate() {
+        let dst = k * bytes;
+        if im.has_pad && srci as usize == numel_in {
+            for (b, slot) in out[dst..dst + bytes].iter_mut().enumerate() {
+                *slot = ((im.pad_value_bits >> (8 * b)) & 0xff) as u8;
+            }
+        } else {
+            let s = srci as usize * bytes;
+            if s + bytes > src.len() {
+                return Err(Error::Graph(format!(
+                    "{}: index sursă {srci} în afara intrării (len {})",
+                    node.op_type,
+                    src.len()
+                )));
+            }
+            out[dst..dst + bytes].copy_from_slice(&src[s..s + bytes]);
+        }
+    }
+    values.insert(out_name.clone(), out);
+    Ok(())
+}
+
 /// Dispecerul float/int pentru operatorii cu o singură ieșire (fără cuantizare).
 fn eval_single(
     op: &str,
@@ -293,6 +356,14 @@ fn eval_and_store(
     node: &crate::ir::Node,
     values: &mut std::collections::HashMap<String, Vec<u8>>,
 ) -> Result<()> {
+    // Operatorii index-map statici (M6): out[k] = in[map[k]] (sau pad). Harta se
+    // calculează din graf (aceeași ca RTL), deci ref == RTL bit-exact.
+    if crate::indexmap::is_static_indexmap(&node.op_type) {
+        if let Some(im) = crate::indexmap::static_map(graph, node)? {
+            return eval_indexmap(graph, node, &im, values);
+        }
+    }
+
     // Ieșirile non-vide, cu dtype + shape.
     let out_names: Vec<&String> = node.outputs.iter().filter(|s| !s.is_empty()).collect();
     if out_names.is_empty() {

@@ -520,6 +520,15 @@ def m5_opset_convert():
     return path
 
 
+def m6_transpose():
+    """Transpose([2,3] f32) perm [1,0] -> [3,2] (M6 index-map copy). Clasa E."""
+    x = helper.make_tensor_value_info("X", TensorProto.FLOAT, [2, 3])
+    y = helper.make_tensor_value_info("Y", TensorProto.FLOAT, [3, 2])
+    node = helper.make_node("Transpose", ["X"], ["Y"], name="t0", perm=[1, 0])
+    graph = helper.make_graph([node], "m6_transpose", [x], [y])
+    return _finish(graph, "m6_transpose")
+
+
 MODELS = {
     "m0_add_relu": m0_add_relu,
     "m1_mlp_i32": m1_mlp_i32,
@@ -543,6 +552,7 @@ MODELS = {
     "m5_multi_out": m5_multi_out,
     "m5_shape_subgraph": m5_shape_subgraph,
     "m5_opset_convert": m5_opset_convert,
+    "m6_transpose": m6_transpose,
 }
 for _dt in ["f32", "f64", "f16", "bf16", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bool"]:
     MODELS[f"m1_identity_{_dt}"] = _make_identity(_dt)

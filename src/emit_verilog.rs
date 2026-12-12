@@ -152,8 +152,31 @@ pub fn compile(
         }
     }
 
+    // 2b. Hărți de indici (M6): pentru fiecare operator index-map static,
+    // calculează harta și scrie ROM-ul privat `idx_op{k}.hex`. ROM-ul e emis
+    // inline în top (reg + $readmemh), deci aici doar scriem .hex-ul.
+    let mut idx_maps: HashMap<usize, crate::indexmap::IndexMap> = HashMap::new();
+    for (k, &ni) in plan.compute_order.iter().enumerate() {
+        let node = &graph.nodes[ni];
+        if !crate::indexmap::is_static_indexmap(&node.op_type) {
+            continue;
+        }
+        if let Some(im) = crate::indexmap::static_map(graph, node)? {
+            // ROM de indici pe 32 de biți (u32), o linie per element de ieșire.
+            let mut raw = Vec::with_capacity(im.map.len() * 4);
+            for &v in &im.map {
+                raw.extend_from_slice(&v.to_le_bytes());
+            }
+            let lines = hexio::bytes_to_hex_lines(&raw, DType::U32)?;
+            let hf = format!("idx_op{k}.hex");
+            hexio::write_hex_file(&out_dir.join(&hf), &lines)?;
+            files.push(hf);
+            idx_maps.insert(k, im);
+        }
+    }
+
     // 3. Top module.
-    let top = emit_top(graph, registry, &plan)?;
+    let top = emit_top(graph, registry, &plan, &idx_maps)?;
     std::fs::write(out_dir.join("onnx_top.v"), top)?;
     files.push("onnx_top.v".into());
 
@@ -240,7 +263,12 @@ fn emit_memory(
 }
 
 /// Emite modulul top: memorii instanțiate, sequencer, mux-uri, protocol I/O.
-fn emit_top(graph: &Graph, registry: &Registry, plan: &MemPlan) -> Result<String> {
+fn emit_top(
+    graph: &Graph,
+    registry: &Registry,
+    plan: &MemPlan,
+    idx_maps: &HashMap<usize, crate::indexmap::IndexMap>,
+) -> Result<String> {
     let mut s = String::new();
     s.push_str("// onnx_top — graf transcris op-cu-op (plan §6). Verilog-2001.\n");
     s.push_str("// Generator onnx2verilog v0.1.\n");
@@ -264,13 +292,19 @@ fn emit_top(graph: &Graph, registry: &Registry, plan: &MemPlan) -> Result<String
     s.push_str("    output wire busy\n");
     s.push_str(");\n\n");
 
-    emit_top_body(&mut s, graph, registry, plan)?;
+    emit_top_body(&mut s, graph, registry, plan, idx_maps)?;
 
     s.push_str("endmodule\n");
     Ok(s)
 }
 
-fn emit_top_body(s: &mut String, graph: &Graph, registry: &Registry, plan: &MemPlan) -> Result<()> {
+fn emit_top_body(
+    s: &mut String,
+    graph: &Graph,
+    registry: &Registry,
+    plan: &MemPlan,
+    idx_maps: &HashMap<usize, crate::indexmap::IndexMap>,
+) -> Result<()> {
     let n_nodes = plan.compute_order.len();
 
     // Semnale de memorie per tensor CANONIC.
@@ -348,7 +382,7 @@ fn emit_top_body(s: &mut String, graph: &Graph, registry: &Registry, plan: &MemP
     for (k, &ni) in plan.compute_order.iter().enumerate() {
         let node = &graph.nodes[ni];
         let t = registry.find(graph, node).expect("template verificat");
-        emit_op_instance(s, graph, plan, node, t, k)?;
+        emit_op_instance(s, graph, plan, node, t, k, idx_maps.get(&k))?;
     }
     s.push('\n');
 
@@ -368,6 +402,7 @@ fn emit_op_instance(
     node: &Node,
     t: &crate::registry::Template,
     k: usize,
+    idx_map: Option<&crate::indexmap::IndexMap>,
 ) -> Result<()> {
     let _ = plan;
     let out_name = &node.outputs[0];
@@ -378,8 +413,13 @@ fn emit_op_instance(
     // restul `out1_*`, `out2_*`.
     let outs: Vec<&String> = node.outputs.iter().filter(|x| !x.is_empty()).collect();
 
-    // Parametrii vin din furnizorii modulari (src/params.rs).
-    let params = crate::params::provide(graph, node, out_t.dtype)?;
+    // Parametrii: pentru operatorii index-map (M6) îi derivăm din hartă; altfel
+    // din furnizorii modulari (src/params.rs).
+    let params = if let Some(im) = idx_map {
+        indexmap_params(graph, node, im)
+    } else {
+        crate::params::provide(graph, node, out_t.dtype)?
+    };
 
     // Declară wire-urile operatorului ÎNAINTE de instanță (evită plase implicite
     // de 1 bit sub regula Verilog-2001 a plaselor implicite — review RTL C1).
@@ -393,11 +433,32 @@ fn emit_op_instance(
         let ot = &graph.tensors[o.as_str()];
         let ow = ot.dtype.bits();
         let oaw = addr_width(ot.numel());
-        let suf = out_suffix(jj);
         s.push_str(&format!("    wire [{}:0] op{k}_out{jj}_addr;\n", oaw - 1));
         s.push_str(&format!("    wire [{}:0] op{k}_out{jj}_wdata;\n", ow - 1));
         s.push_str(&format!("    wire op{k}_out{jj}_we;\n"));
-        let _ = suf;
+    }
+
+    // ROM privat de indici (M6): reg + $readmemh, citire sincronă, wire idx.
+    if let Some(im) = idx_map {
+        let depth = im.map.len().max(1);
+        let aw_idx = addr_width(depth);
+        s.push_str(&format!(
+            "    // ROM de indici pentru op{k} ({}): {} elemente.\n",
+            node.op_type, depth
+        ));
+        s.push_str(&format!("    reg [31:0] op{k}_idxrom [0:{}];\n", depth - 1));
+        s.push_str("    initial begin\n");
+        s.push_str(&format!(
+            "        $readmemh(\"idx_op{k}.hex\", op{k}_idxrom);\n"
+        ));
+        s.push_str("    end\n");
+        s.push_str(&format!("    wire [{}:0] op{k}_idx_addr;\n", aw_idx - 1));
+        s.push_str(&format!("    reg  [31:0] op{k}_idx_rdata;\n"));
+        s.push_str("    always @(posedge clk) begin\n");
+        s.push_str(&format!(
+            "        op{k}_idx_rdata <= op{k}_idxrom[op{k}_idx_addr];\n"
+        ));
+        s.push_str("    end\n");
     }
 
     s.push_str(&format!("    {} #(\n", t.module));
@@ -413,6 +474,12 @@ fn emit_op_instance(
     for (ii, _inp) in ins.iter().enumerate() {
         s.push_str(&format!(
             "        .in{ii}_addr(op{k}_in{ii}_addr), .in{ii}_rdata(op{k}_in{ii}_rdata),\n"
+        ));
+    }
+    // Port de indici (M6).
+    if idx_map.is_some() {
+        s.push_str(&format!(
+            "        .idx_addr(op{k}_idx_addr), .idx_rdata(op{k}_idx_rdata),\n"
         ));
     }
     // Porturi de intrare declarate de template dar absente din nod (ex. bias C
@@ -450,6 +517,33 @@ fn out_suffix(j: usize) -> String {
     } else {
         j.to_string()
     }
+}
+
+/// Parametrii template-ului `o2v_indexmap_copy` derivați din harta de indici (M6).
+fn indexmap_params(
+    graph: &Graph,
+    node: &Node,
+    im: &crate::indexmap::IndexMap,
+) -> Vec<(String, i64)> {
+    let in_name = node
+        .inputs
+        .iter()
+        .find(|s| !s.is_empty())
+        .expect("index-map are intrare de date");
+    let out_name = &node.outputs[0];
+    let in_t = &graph.tensors[in_name.as_str()];
+    let out_t = &graph.tensors[out_name];
+    let out_numel = im.map.len();
+    vec![
+        ("W".into(), out_t.dtype.bits() as i64),
+        ("NUMEL".into(), out_numel as i64),
+        ("NUMEL_IN".into(), im.numel_in as i64),
+        ("HAS_PAD".into(), if im.has_pad { 1 } else { 0 }),
+        ("PAD_VAL".into(), im.pad_value_bits as i64),
+        ("AW_IN0".into(), addr_width(in_t.numel()) as i64),
+        ("AW_IDX".into(), addr_width(out_numel.max(1)) as i64),
+        ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
+    ]
 }
 
 include!("emit_verilog_glue.rs");

@@ -138,9 +138,21 @@ impl Registry {
     /// Caută un template potrivit pentru un nod, după op și signatura de dtype-uri.
     ///
     /// Signatura cerută se construiește din dtype-urile intrărilor și ieșirii.
+    /// Căutarea are două etape:
+    ///   1. potrivire exactă `(op, sig)` — comportamentul M0–M4 (un template per
+    ///      combinație de dtype-uri, ex. `o2v_ew_binary`);
+    ///   2. rezervă `(op, "*")` — un template **dtype-polimorf** (M6): un singur
+    ///      modul (ex. `o2v_indexmap_copy`) servește orice dtype și orice aritate
+    ///      (Transpose/Concat/Gather/...), fiindcă nu face aritmetică, doar mută
+    ///      octeți. Evită sutele de manifeste subțiri per dtype.
     pub fn find(&self, graph: &Graph, node: &Node) -> Option<&Template> {
-        let sig = node_signature(graph, node)?;
-        self.templates.get(&(node.op_type.clone(), sig))
+        if let Some(sig) = node_signature(graph, node) {
+            if let Some(t) = self.templates.get(&(node.op_type.clone(), sig)) {
+                return Some(t);
+            }
+        }
+        // Rezervă dtype-polimorfă.
+        self.templates.get(&(node.op_type.clone(), "*".to_string()))
     }
 
     /// Signatura de dtype-uri a unui nod (pentru raportare), ex. "i32,i32->i32".

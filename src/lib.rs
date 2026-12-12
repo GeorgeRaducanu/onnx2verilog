@@ -8,6 +8,7 @@ pub mod emit_verilog;
 pub mod error;
 pub mod fold;
 pub mod hexio;
+pub mod indexmap;
 pub mod ir;
 pub mod memplan;
 pub mod onnx_loader;

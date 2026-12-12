@@ -1,0 +1,11 @@
+op      = "Transpose"
+sig     = "*"
+module  = "o2v_indexmap_copy"
+deps    = []
+inputs  = 1
+outputs = 1
+params  = ["W", "NUMEL", "NUMEL_IN", "HAS_PAD", "PAD_VAL", "AW_IN0", "AW_IDX", "AW_OUT"]
+class   = "E"
+opset   = [1, 21]
+special = false
+status  = "ready"
