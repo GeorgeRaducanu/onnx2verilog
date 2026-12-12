@@ -12,6 +12,7 @@ Starea template-urilor și a milestone-urilor. `ready` / `stub` / cunoscut-defec
 | M3 (f64/bf16/f16) | ready — GATE m3 PASS |
 | M4 (cuantizare: MatMulInteger/QuantizeLinear/DequantizeLinear/QLinearMatMul) | ready — GATE m4 PASS |
 | M5 (infrastructură de acoperire) | ready — GATE m5 PASS (M5c blocat pe M7, vezi mai jos) |
+| M6 (mișcare de date) | ready — GATE m6 PASS (nucleu; backlog TopK + ops exotice, vezi mai jos) |
 
 ## Template-uri
 
@@ -76,6 +77,46 @@ Div** (M7/M8).
 nu de vreo fixtură M5. Amânat la M14, unde există consumatorul real (coeficienți
 de arbori/SVM în atribute). Restul contractului M5e (multi-output, variadic,
 `Constant` cu variante) e implementat sau neutilizat de fixturile M5.
+
+## M6 — mișcare de date (plan v5)
+
+Ideea M6: operatorii fără aritmetică = „copiază elementul de la adresa `f(i)`".
+Infrastructură: template partajat `o2v_indexmap_copy` (ROM privat de indici +
+port `idx_*`), registru dtype-polimorf (`sig = "*"`), furnizori de hartă în
+`src/indexmap.rs`. Toți operatorii M6 sunt clasa E (exact față de oracol).
+
+| Operator | Modul | Stare | Notă |
+|---|---|---|---|
+| Transpose | o2v_indexmap_copy | ready | perm, rank ≤ 4 |
+| Slice | o2v_indexmap_copy | ready | starts/ends/axes/steps inițializeri; step>0 |
+| Pad (constant) | o2v_indexmap_copy | ready | doar mod `constant` (reflect/edge/wrap = backlog) |
+| Tile | o2v_indexmap_copy | ready | |
+| Expand | o2v_indexmap_copy | ready | broadcast |
+| Concat | o2v_concat2 | ready | 2 intrări, `outer == 1` (binar) |
+| Split | o2v_split2 | ready | 2 ieșiri, `outer == 1` (M5e) |
+| Where | o2v_where | ready | select elementwise, broadcast rank-4 |
+| Gather (axis 0) | o2v_gather | ready | indici runtime (embedding), i32/i64 |
+| ArgMax / ArgMin | o2v_argminmax | ready | ultima axă, date întregi, tie `select_last_index` |
+
+Fixturi în poartă: `m6_transpose`, `m6_pad_slice`, `m6_tile_expand`,
+`m6_where_mask`, `m6_shuffle`, `m6_embedding`, `m6_argmax`. Toate PASS (iverilog
+și Verilator).
+
+### M6 — backlog (rule 3: documentat, nu blochează milestone-ul)
+
+Operatori din planul M6 NEacoperiți în această iterație (se adaugă într-un val
+M6b, cu fixturi, când sunt verzi):
+- **TopK** — 2 ieșiri (valori + indici), sortare parțială + tie-break aliniat la
+  oracol; cel mai complex, lăsat pentru M6b.
+- **ArgMax/ArgMin pe float** — necesită comparație FP în RTL (acum doar întregi).
+- **Slice/Concat/Split strided** (`outer > 1`) — acum doar `outer == 1`;
+  generalizarea cere un generator de adrese rank-4 în `o2v_indexmap_copy`
+  multi-sursă.
+- **Pad** moduri `reflect`/`edge`/`wrap`; **Gather** axis ≠ 0;
+  **GatherElements/GatherND/ScatterElements/ScatterND**, **OneHot**, **Trilu**,
+  **EyeLike**, **CumSum**, **ReverseSequence**, **DepthToSpace/SpaceToDepth**.
+- **Variadic Concat N>2** — `o2v_concat2` acoperă binar; N>2 se descompune sau
+  cere un template variadic (contractul `inputs="variadic"` există din M5e).
 
 ## Cunoscut-defect / dezactivat
 

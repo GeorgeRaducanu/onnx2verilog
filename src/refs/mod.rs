@@ -78,6 +78,9 @@ pub fn eval_node_multi(
     if op == "Gather" {
         return Ok(vec![gather(out_dtype, out_shape, inputs, attrs)?]);
     }
+    if op == "ArgMax" || op == "ArgMin" {
+        return Ok(vec![argminmax(op, out_dtype, out_shape, inputs, attrs)?]);
+    }
 
     // Operatorii cuantizați au layout-uri proprii de intrare (scale/zero-point)
     // și nu se încadrează în împărțirea float/int după dtype-ul de ieșire; îi
@@ -318,6 +321,98 @@ fn read_idx(t: &RefInput) -> Result<Vec<i64>> {
         }
     }
     Ok(out)
+}
+
+/// `ArgMax`/`ArgMin`(data, axis, keepdims, select_last_index): index i64 al
+/// extremului pe `axis`. v0.1: reducere pe ULTIMA axă. Clasa E.
+fn argminmax(
+    op: &str,
+    out_dtype: DType,
+    out_shape: &[usize],
+    inputs: &[RefInput],
+    attrs: &std::collections::HashMap<String, Attribute>,
+) -> Result<RefOutput> {
+    let data = inputs
+        .first()
+        .ok_or_else(|| Error::Graph(format!("{op}: fără intrare")))?;
+    let rank = data.shape.len();
+    let axis_raw = attr_i64(attrs, "axis", 0);
+    let axis = if axis_raw < 0 {
+        axis_raw + rank as i64
+    } else {
+        axis_raw
+    } as usize;
+    if axis != rank - 1 {
+        return Err(Error::Unsupported(format!(
+            "{op}: axis {axis} (doar ultima axă în v0.1 M6)"
+        )));
+    }
+    if out_dtype != DType::I64 {
+        return Err(Error::Unsupported(format!("{op}: ieșire i64 cerută")));
+    }
+    let select_last = attr_i64(attrs, "select_last_index", 0) != 0;
+    let is_max = op == "ArgMax";
+    let l = data.shape[axis].max(1);
+    let outer: usize = data.shape[..axis].iter().product::<usize>().max(1);
+    let dt = data.dtype;
+    let mut out = Vec::with_capacity(outer * 8);
+    for o in 0..outer {
+        let mut best_i = 0usize;
+        let mut best = read_scalar_f64(data.raw, dt, o * l)?;
+        for j in 1..l {
+            let v = read_scalar_f64(data.raw, dt, o * l + j)?;
+            let better = if is_max {
+                if select_last {
+                    v >= best
+                } else {
+                    v > best
+                }
+            } else if select_last {
+                v <= best
+            } else {
+                v < best
+            };
+            if better {
+                best = v;
+                best_i = j;
+            }
+        }
+        out.extend_from_slice(&(best_i as i64).to_le_bytes());
+    }
+    Ok(RefOutput {
+        dtype: out_dtype,
+        shape: out_shape.to_vec(),
+        raw: out,
+    })
+}
+
+/// Citește elementul `i` al unui buffer ca f64 (pentru comparații ArgMax/ArgMin),
+/// păstrând ordinea corectă pentru întregi cu/ fără semn și float.
+fn read_scalar_f64(raw: &[u8], dt: DType, i: usize) -> Result<f64> {
+    let b = dt.bytes();
+    let off = i * b;
+    if off + b > raw.len() {
+        return Err(Error::Graph(format!(
+            "ArgMax/ArgMin: index {i} în afara datelor"
+        )));
+    }
+    let mut u = 0u64;
+    for (k, &byte) in raw[off..off + b].iter().enumerate() {
+        u |= u64::from(byte) << (8 * k);
+    }
+    let v = match dt {
+        DType::F32 => f32::from_bits(u as u32) as f64,
+        DType::F64 => f64::from_bits(u),
+        DType::F16 => crate::refs::float::f16_to_f32(u as u16) as f64,
+        DType::Bf16 => crate::refs::float::bf16_to_f32(u as u16) as f64,
+        DType::I8 => (u as u8 as i8) as f64,
+        DType::I16 => (u as u16 as i16) as f64,
+        DType::I32 => (u as u32 as i32) as f64,
+        DType::I64 => (u as i64) as f64,
+        DType::U8 | DType::U16 | DType::U32 | DType::U64 => u as f64,
+        DType::Bool => (u & 1) as f64,
+    };
+    Ok(v)
 }
 
 /// Dispecerul float/int pentru operatorii cu o singură ieșire (fără cuantizare).

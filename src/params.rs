@@ -236,6 +236,47 @@ pub fn split(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
     ])
 }
 
+/// Parametrii `ArgMax`/`ArgMin` pe ultima axă (schelet `o2v_argminmax`), M6.
+pub fn argminmax(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
+    let ins = inputs(node, 1)?;
+    let out_t = output(graph, node)?;
+    let data = tensor(graph, ins[0], node)?;
+    let rank = data.shape.len();
+    let axis_raw = attr_i64(node, "axis", 0);
+    let axis = if axis_raw < 0 {
+        axis_raw + rank as i64
+    } else {
+        axis_raw
+    } as usize;
+    if axis != rank - 1 {
+        return Err(Error::Unsupported(format!(
+            "o2v_argminmax: axis {axis} (doar ultima axă în v0.1, nod {:?})",
+            node.name
+        )));
+    }
+    if data.dtype.is_float() {
+        return Err(Error::Unsupported(format!(
+            "o2v_argminmax: date float (doar întregi în v0.1, nod {:?})",
+            node.name
+        )));
+    }
+    let l = data.shape[axis].max(1);
+    let outer: usize = data.shape[..axis].iter().product::<usize>().max(1);
+    Ok(vec![
+        ("W".into(), data.dtype.bits() as i64),
+        ("SGN".into(), if data.dtype.is_signed_int() { 1 } else { 0 }),
+        (
+            "IS_MAX".into(),
+            if node.op_type == "ArgMax" { 1 } else { 0 },
+        ),
+        ("SEL_LAST".into(), attr_i64(node, "select_last_index", 0)),
+        ("L".into(), l as i64),
+        ("OUTER".into(), outer as i64),
+        ("AW_IN0".into(), addr_width(data.numel()) as i64),
+        ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
+    ])
+}
+
 /// Parametrii `Gather` axis 0 cu indici runtime (schelet `o2v_gather`), M6.
 pub fn gather(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
     let ins = inputs(node, 2)?;
@@ -413,6 +454,7 @@ pub fn provide(graph: &Graph, node: &Node, _out_dtype: DType) -> Result<Vec<(Str
         "Where" => return where_params(graph, node),
         "Concat" => return concat2(graph, node),
         "Gather" => return gather(graph, node),
+        "ArgMax" | "ArgMin" => return argminmax(graph, node),
         _ => {}
     }
 

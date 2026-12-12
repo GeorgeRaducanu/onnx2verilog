@@ -620,6 +620,21 @@ def m6_embedding():
     return _finish(graph, "m6_embedding", golden_args="--kinds random --imax 5")
 
 
+def m6_argmax():
+    """ArgMax(X[3,5] i32, axis=1, keepdims=0) -> [3] i64 (M6). Clasa E.
+    Plus ArgMin pe aceeași intrare, concatenat? Simplu: doar ArgMax + ArgMin
+    separate ca ieșiri."""
+    x = helper.make_tensor_value_info("X", TensorProto.INT32, [3, 5])
+    amax = helper.make_tensor_value_info("Amax", TensorProto.INT64, [3])
+    amin = helper.make_tensor_value_info("Amin", TensorProto.INT64, [3])
+    nodes = [
+        helper.make_node("ArgMax", ["X"], ["Amax"], name="amax0", axis=1, keepdims=0),
+        helper.make_node("ArgMin", ["X"], ["Amin"], name="amin0", axis=1, keepdims=0),
+    ]
+    graph = helper.make_graph(nodes, "m6_argmax", [x], [amax, amin])
+    return _finish(graph, "m6_argmax")
+
+
 MODELS = {
     "m0_add_relu": m0_add_relu,
     "m1_mlp_i32": m1_mlp_i32,
@@ -649,6 +664,7 @@ MODELS = {
     "m6_where_mask": m6_where_mask,
     "m6_shuffle": m6_shuffle,
     "m6_embedding": m6_embedding,
+    "m6_argmax": m6_argmax,
 }
 for _dt in ["f32", "f64", "f16", "bf16", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bool"]:
     MODELS[f"m1_identity_{_dt}"] = _make_identity(_dt)

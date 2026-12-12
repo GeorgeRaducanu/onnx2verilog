@@ -4,7 +4,7 @@ NU edita manual: regenerează cu `.venv/bin/python scripts/catalog.py`. Reconcil
 
 Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau alias de formă), **stub**, **missing** (fără template), **out-of-scope** (plan v5 §5).
 
-**Acoperit:** 22/201 operatori în scop = **10.9%** (26 în afara scopului, 227 total).
+**Acoperit:** 32/201 operatori în scop = **15.9%** (26 în afara scopului, 227 total).
 
 | Operator | Domeniu | Ultima ver. | Funcție? | Stare | Notă |
 |---|---|---|---|---|---|
@@ -14,8 +14,8 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | Add | ai.onnx | 14 |  | ready |  |
 | AffineGrid | ai.onnx | 20 | da | missing |  |
 | And | ai.onnx | 7 |  | missing |  |
-| ArgMax | ai.onnx | 13 |  | missing |  |
-| ArgMin | ai.onnx | 13 |  | missing |  |
+| ArgMax | ai.onnx | 13 |  | ready |  |
+| ArgMin | ai.onnx | 13 |  | ready |  |
 | Asin | ai.onnx | 22 |  | missing |  |
 | Asinh | ai.onnx | 22 |  | missing |  |
 | Atan | ai.onnx | 22 |  | missing |  |
@@ -40,7 +40,7 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | Clip | ai.onnx | 13 | da | missing |  |
 | Col2Im | ai.onnx | 18 |  | missing |  |
 | Compress | ai.onnx | 28 |  | out-of-scope | formă de ieșire dependentă de date |
-| Concat | ai.onnx | 13 |  | missing |  |
+| Concat | ai.onnx | 13 |  | ready |  |
 | ConcatFromSequence | ai.onnx | 11 |  | missing |  |
 | Constant | ai.onnx | 25 |  | missing |  |
 | ConstantOfShape | ai.onnx | 25 |  | missing |  |
@@ -64,12 +64,12 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | Equal | ai.onnx | 19 |  | missing |  |
 | Erf | ai.onnx | 13 |  | missing |  |
 | Exp | ai.onnx | 13 |  | missing |  |
-| Expand | ai.onnx | 13 |  | missing |  |
+| Expand | ai.onnx | 13 |  | ready |  |
 | EyeLike | ai.onnx | 22 |  | missing |  |
 | Flatten | ai.onnx | 25 |  | alias | operator de formă (fără hardware) |
 | Floor | ai.onnx | 13 |  | missing |  |
 | GRU | ai.onnx | 22 |  | missing |  |
-| Gather | ai.onnx | 13 |  | missing |  |
+| Gather | ai.onnx | 13 |  | ready |  |
 | GatherElements | ai.onnx | 13 |  | missing |  |
 | GatherND | ai.onnx | 13 |  | missing |  |
 | Gelu | ai.onnx | 20 | da | missing |  |
@@ -129,7 +129,7 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | OptionalHasElement | ai.onnx | 28 |  | missing |  |
 | Or | ai.onnx | 7 |  | missing |  |
 | PRelu | ai.onnx | 16 | da | missing |  |
-| Pad | ai.onnx | 25 |  | missing |  |
+| Pad | ai.onnx | 25 |  | ready |  |
 | Pow | ai.onnx | 15 |  | missing |  |
 | QLinearConv | ai.onnx | 10 |  | missing |  |
 | QLinearMatMul | ai.onnx | 21 |  | ready |  |
@@ -180,7 +180,7 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | Sin | ai.onnx | 22 |  | missing |  |
 | Sinh | ai.onnx | 22 |  | missing |  |
 | Size | ai.onnx | 25 |  | missing |  |
-| Slice | ai.onnx | 13 |  | missing |  |
+| Slice | ai.onnx | 13 |  | ready |  |
 | Softmax | ai.onnx | 13 | da | missing |  |
 | SoftmaxCrossEntropyLoss | ai.onnx | 13 | da | missing |  |
 | Softplus | ai.onnx | 22 | da | missing |  |
@@ -202,14 +202,14 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | TensorScatter | ai.onnx | 24 |  | missing |  |
 | TfIdfVectorizer | ai.onnx | 9 |  | out-of-scope | string-uri |
 | ThresholdedRelu | ai.onnx | 22 | da | missing |  |
-| Tile | ai.onnx | 13 |  | missing |  |
+| Tile | ai.onnx | 13 |  | ready |  |
 | TopK | ai.onnx | 24 |  | missing |  |
-| Transpose | ai.onnx | 25 |  | missing |  |
+| Transpose | ai.onnx | 25 |  | ready |  |
 | Trilu | ai.onnx | 14 |  | missing |  |
 | Unique | ai.onnx | 28 |  | out-of-scope | formă de ieșire dependentă de date |
 | Unsqueeze | ai.onnx | 25 |  | alias | operator de formă (fără hardware) |
 | Upsample | ai.onnx | 10 |  | missing |  |
-| Where | ai.onnx | 16 |  | missing |  |
+| Where | ai.onnx | 16 |  | ready |  |
 | Xor | ai.onnx | 7 |  | missing |  |
 | ArrayFeatureExtractor | ai.onnx.ml | 1 |  | missing |  |
 | Binarizer | ai.onnx.ml | 1 |  | missing |  |

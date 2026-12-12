@@ -1,0 +1,11 @@
+op      = "ArgMin"
+sig     = "*"
+module  = "o2v_argminmax"
+deps    = ["lib/o2v_argminmax.v"]
+inputs  = 1
+outputs = 1
+params  = ["W", "SGN", "IS_MAX", "SEL_LAST", "L", "OUTER", "AW_IN0", "AW_OUT"]
+class   = "E"
+opset   = [1, 21]
+special = false
+status  = "ready"
