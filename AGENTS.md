@@ -3,9 +3,10 @@
 Transcriere fidelă op-cu-op ONNX → Verilog-2001. Vezi `docs/SPEC.md`.
 
 ## Stare și plan
-- Implementat: M0–M4 (tag-uri `m0`..`m4` pe `master`). Vezi `docs/STATUS.md`.
-- Planul pentru M5+ (CNN, transformere, RNN/audio, ai.onnx.ml): `docs/PLAN_V5.md`.
-  Secțiunea §8 din el listează ce infrastructură lipsește azi (primele sarcini M5).
+- Implementat: M0–M5 (tag-uri `m0`..`m5` pe `master`). Vezi `docs/STATUS.md`.
+- Planul pentru M6+ (CNN, transformere, RNN/audio, ai.onnx.ml): `docs/PLAN_V5.md`.
+  Secțiunea §8 din el listează infrastructura; cea din M5 e acum implementată.
+  Următorul: M6 (mișcare de date) — vezi `docs/PLAN_V5.md` și `docs/ADD_AN_OP.md`.
 - Contractul template-urilor: `docs/TEMPLATE_CONTRACT.md`.
 
 ## Comenzi

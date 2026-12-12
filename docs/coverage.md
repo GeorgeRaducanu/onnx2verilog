@@ -4,7 +4,7 @@ NU edita manual: regenerează cu `.venv/bin/python scripts/catalog.py`. Reconcil
 
 Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau alias de formă), **stub**, **missing** (fără template), **out-of-scope** (plan v5 §5).
 
-**Acoperit:** 21/201 operatori în scop = **10.4%** (26 în afara scopului, 227 total).
+**Acoperit:** 22/201 operatori în scop = **10.9%** (26 în afara scopului, 227 total).
 
 | Operator | Domeniu | Ultima ver. | Funcție? | Stare | Notă |
 |---|---|---|---|---|---|
@@ -186,7 +186,7 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | Softplus | ai.onnx | 22 | da | missing |  |
 | Softsign | ai.onnx | 22 | da | missing |  |
 | SpaceToDepth | ai.onnx | 28 | da | missing |  |
-| Split | ai.onnx | 18 |  | missing |  |
+| Split | ai.onnx | 18 |  | ready |  |
 | SplitToSequence | ai.onnx | 24 |  | missing |  |
 | Sqrt | ai.onnx | 13 |  | missing |  |
 | Squeeze | ai.onnx | 25 |  | alias | operator de formă (fără hardware) |

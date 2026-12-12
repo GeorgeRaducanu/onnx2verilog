@@ -11,6 +11,7 @@ Starea template-urilor și a milestone-urilor. `ready` / `stub` / cunoscut-defec
 | M2 (float32) | ready — GATE m2 PASS |
 | M3 (f64/bf16/f16) | ready — GATE m3 PASS |
 | M4 (cuantizare: MatMulInteger/QuantizeLinear/DequantizeLinear/QLinearMatMul) | ready — GATE m4 PASS |
+| M5 (infrastructură de acoperire) | ready — GATE m5 PASS (M5c blocat pe M7, vezi mai jos) |
 
 ## Template-uri
 
@@ -34,9 +35,47 @@ Starea template-urilor și a milestone-urilor. `ready` / `stub` / cunoscut-defec
 | DequantizeLinear | u8/i8/i32->f32 | ready | E | o2v_dequantize_linear ((x-zp)*scale) |
 | QLinearMatMul | u8/i8 | ready | R | o2v_qlinear_matmul (scale f32 stânga-dreapta, rne final) |
 | Identity/Reshape/Flatten/Squeeze/Unsqueeze/Dropout | orice | ready | — | alias, fără hardware |
+| Split | i32 (2 ieșiri, blocuri contigue) | ready | E | o2v_split2 (M5e multi-output); v0.1 doar outer==1 |
 
 Toate cele 13 dtype-uri din §4 au transport (stocare + I/O) validat prin
 lanțuri `Identity`.
+
+## M5 — infrastructură de acoperire (plan v5)
+
+| Sub-pas | Stare | Ce livrează |
+|---|---|---|
+| M5a catalog | ready | `scripts/catalog.py` → `docs/coverage.md`; CLI `templates list --coverage`. Opset ai.onnx 28, ai.onnx.ml 5. |
+| M5b prep_model | ready | `prep_model.py --opset N|keep`, `--strip-zipmap` (via `version_converter`). |
+| M5c expandare funcții | **blocat pe M7** | vezi mai jos. |
+| M5d constant folding | ready | `src/fold.rs`: pliază `Shape`/`Gather`/`Unsqueeze`/`Squeeze`/`Concat` + `Cast`/`Add`/`Sub`/`Mul` pe constante → inițializeri. Rulat la `compile`/`inspect`. |
+| M5e contract | ready (parțial) | ieșiri multiple (`outputs=N`, porturi `out1_*`), intrări variadice (`inputs="variadic"`), `Split`. **attr_rom** amânat la M14 (vezi mai jos). |
+| M5f Verilator | ready | `--sim`/`O2V_SIM=verilator` în `run_case.sh`; `gate.sh` citește `sim`/`max_cases` din `milestones.toml`. |
+| M5g CI + docs | ready | `.github/workflows/ci.yml` (fmt/clippy/test + gate m5); `ADD_AN_OP.md`, `ORACLE_MATRIX.md`, `test_template.sh`. |
+
+Fixturi M5 în poartă: `m5_multi_out` (Split), `m5_shape_subgraph` (fold), `m5_opset_convert` (M5b). Toate PASS.
+
+### M5c — expandarea operatorilor-funcție: decizie (blocat pe M7)
+
+Fixtura `m5_gelu_ln` (Gelu + LayerNormalization) rămâne **blocked** (regula 3 din
+plan): expandarea lor produce operatori primitivi (`Erf`, `Sqrt`, `Pow`,
+`ReduceMean`, `Div`...) care **nu există încă** — sunt livrați de M7/M8. În plus,
+`Gelu`/`LayerNormalization` folosesc în ONNX funcții *context-dependent*
+(`OpSchema.has_context_dependent_function = True`), al căror corp nu e un
+`function_body` static, ci se obține per-nod cu `get_context_dependent_function`.
+
+Decizie: **NU** s-a implementat mecanismul de expandare în M5, fiindcă singurul
+consumator (fixtura de mai sus) e blocat pe operatori M7 — ar fi cod mort și
+netestabil până atunci. Când M7 aduce `Erf`/`Sqrt`/etc., M5c se implementează ca
+pas de IR (sau `prep_model.py --expand-functions`) și fixtura `m5_gelu_ln` se
+dezblochează. Operatori lipsă pentru dezblocare: **Erf, Sqrt, Pow, ReduceMean,
+Div** (M7/M8).
+
+### M5e — attr_rom amânat la M14
+
+`attr_rom` (liste din atribute scrise în `.hex`) e cerut de `ai.onnx.ml` (M14),
+nu de vreo fixtură M5. Amânat la M14, unde există consumatorul real (coeficienți
+de arbori/SVM în atribute). Restul contractului M5e (multi-output, variadic,
+`Constant` cu variante) e implementat sau neutilizat de fixturile M5.
 
 ## Cunoscut-defect / dezactivat
 

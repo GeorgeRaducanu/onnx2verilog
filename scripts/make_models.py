@@ -476,6 +476,50 @@ def m5_multi_out():
     return _finish(graph, "m5_multi_out")
 
 
+def m5_shape_subgraph():
+    """Reshape cu forma calculată dintr-un subgraf Shape→Gather (M5d fold).
+
+    X: f32[2,3]. Shape(X)=[2,3]; Gather(shape, [1,0])=[3,2]; Reshape(X,[3,2]).
+    Subgraful Shape→Gather e fără dependență de date => constant folding îl
+    înlocuiește cu inițializerul [3,2], iar Reshape devine alias. Clasa E."""
+    x = helper.make_tensor_value_info("X", TensorProto.FLOAT, [2, 3])
+    y = helper.make_tensor_value_info("Y", TensorProto.FLOAT, [3, 2])
+    idx = helper.make_tensor("gidx", TensorProto.INT64, [2], [1, 0])
+    nodes = [
+        helper.make_node("Shape", ["X"], ["shp"], name="shape0"),
+        helper.make_node("Gather", ["shp", "gidx"], ["newshape"], name="gather0", axis=0),
+        helper.make_node("Reshape", ["X", "newshape"], ["Y"], name="reshape0"),
+    ]
+    graph = helper.make_graph(nodes, "m5_shape_subgraph", [x], [y], initializer=[idx])
+    return _finish(graph, "m5_shape_subgraph")
+
+
+def m5_opset_convert():
+    """Model construit la opset 11, convertit la opset 20 de prep_model --opset.
+
+    Demonstrează M5b: aici îl salvăm direct convertit (lanțul de gate rulează
+    make_golden pe modelul convertit). Conținut: Relu(X) f32[1,4], operator a
+    cărui semantică e stabilă între opset-uri."""
+    x = helper.make_tensor_value_info("X", TensorProto.FLOAT, [1, 4])
+    y = helper.make_tensor_value_info("Y", TensorProto.FLOAT, [1, 4])
+    node = helper.make_node("Relu", ["X"], ["Y"], name="relu0")
+    graph = helper.make_graph([node], "m5_opset_convert", [x], [y])
+    # Construiește la opset 11, apoi convertește la OPSET (20) ca să exercităm
+    # version_converter (M5b). Salvăm rezultatul convertit.
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 11)])
+    model.ir_version = 10
+    onnx.checker.check_model(model)
+    from onnx import version_converter
+    model = version_converter.convert_version(model, OPSET)
+    model = shape_inference.infer_shapes(model, strict_mode=True)
+    onnx.checker.check_model(model)
+    os.makedirs(MODELS_DIR, exist_ok=True)
+    path = os.path.join(MODELS_DIR, "m5_opset_convert.onnx")
+    onnx.save(model, path)
+    print(f"make_models: {path}")
+    return path
+
+
 MODELS = {
     "m0_add_relu": m0_add_relu,
     "m1_mlp_i32": m1_mlp_i32,
@@ -497,6 +541,8 @@ MODELS = {
     "m4_qdq_chain": m4_qdq_chain,
     "m4_qlinear_mlp": m4_qlinear_mlp,
     "m5_multi_out": m5_multi_out,
+    "m5_shape_subgraph": m5_shape_subgraph,
+    "m5_opset_convert": m5_opset_convert,
 }
 for _dt in ["f32", "f64", "f16", "bf16", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bool"]:
     MODELS[f"m1_identity_{_dt}"] = _make_identity(_dt)

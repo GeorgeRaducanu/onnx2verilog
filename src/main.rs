@@ -146,6 +146,8 @@ fn compile(
 ) -> Result<()> {
     let graph =
         onnx_loader::load_path(model).with_context(|| format!("încărcare model {model:?}"))?;
+    let mut graph = graph;
+    onnx2verilog::fold::constant_fold(&mut graph).context("constant folding (M5d)")?;
     let reg = Registry::load(templates)
         .with_context(|| format!("încărcare template-uri din {templates:?}"))?;
     let vecs = match vectors {
@@ -165,6 +167,8 @@ fn compile(
 fn inspect(model: &std::path::Path, templates: &std::path::Path) -> Result<()> {
     let graph =
         onnx_loader::load_path(model).with_context(|| format!("încărcare model {model:?}"))?;
+    let mut graph = graph;
+    onnx2verilog::fold::constant_fold(&mut graph).context("constant folding (M5d)")?;
     graph.check_ranks()?;
     let reg = Registry::load(templates)
         .with_context(|| format!("încărcare template-uri din {templates:?}"))?;
