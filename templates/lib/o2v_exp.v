@@ -29,7 +29,7 @@ module o2v_exp #(
     localparam [31:0] C3 = 32'h3E2AAAAB;
     localparam [31:0] C4 = 32'h3D2AAAAB;
     localparam [31:0] C5 = 32'h3C088889;
-    localparam [31:0] C6 = 32'h3A83126F;
+    localparam [31:0] C6 = 32'h3AB60B61;  // 1/720
 
     // --- Detecție cazuri speciale ---
     wire        xs = x[W-1];

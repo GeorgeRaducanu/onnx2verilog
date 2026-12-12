@@ -70,6 +70,7 @@ case "$SIM" in
     verilator --binary --timing --top-module tb_top -o vsim \
       -Wno-TIMESCALEMOD -Wno-WIDTH -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
       -Wno-CASEINCOMPLETE -Wno-UNOPTFLAT -Wno-MULTIDRIVEN -Wno-BLKANDNBLK \
+      -Wno-LATCH \
       $VFILES
     # 4. Simulează (binarul scrie sim_out.hex în cwd).
     ./obj_dir/vsim | tee sim.log
