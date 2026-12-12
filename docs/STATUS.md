@@ -139,30 +139,38 @@ pierdute la un checkout curat.
 
 ### M7 — transcendente f32 (bit-exacte) + M7b (restul)
 
-`Exp`, `Sigmoid`, `Tanh`, `Gelu` (aproximarea `tanh`), `Reciprocal` sunt
-**ready**, bit-exact RTL==ref și în toleranță față de ORT:
+`Exp`, `Sigmoid`, `Tanh`, `Gelu` (aproximarea `tanh`), `Reciprocal`, `Log`,
+`Sqrt`, `Erf`, `Sin`, `Cos`, `Pow` sunt **ready**, bit-exact RTL==ref și în
+toleranță față de ORT:
 - `src/refs/transcendental.rs` — un algoritm documentat per funcție în f32, cu
   constante date ca biți f32 EXACȚI (`from_bits`), IDENTICE cu localparam-urile
   din RTL. `exp`: reducere de interval `x=k·ln2+r` + Horner grad 6 pe `r`, scalat
   cu `2^k`. `sigmoid`/`tanh`/`gelu` compun `exp`. `reciprocal`=`1/x` (exact).
-- RTL: `templates/lib/o2v_exp.v` (combinațional) + `o2v_fp_activation.v`
-  (OP 0..4), compun nucleele IEEE o2v_fp_add/mul/div + conversiile int↔fp.
-- **Lecție (fix bit-exact):** divergența inițială RTL vs ref (238/1200) a fost o
-  **constantă greșită în RTL** (C6 = 0.001 în loc de 1/720 = 0x3AB60B61), NU o
-  problemă de algoritm. Regula de aur pentru transcendente: constantele ref
-  (f32) și RTL (hex) trebuie să coincidă bit-cu-bit — verifică cu un script.
+- RTL: `templates/lib/o2v_exp.v`, `o2v_log.v`, `o2v_sqrt.v` (Newton-4 pe rsqrt),
+  `o2v_erf.v` (Abramowitz-Stegun, reutilizează exp), `o2v_sincos.v` (reducere la
+  π/2), `o2v_fp_pow.v` (= exp(b·log a)), toate compunând nucleele IEEE
+  o2v_fp_add/mul/div + conversiile. Activările unare trec prin `o2v_fp_activation`
+  (OP 0..9).
+- **Lecții (fix bit-exact), ambele erori de același tip:** (1) constantă greșită
+  în RTL (C6 exp = 0.001 în loc de 1/720); (2) **asociere diferită** a operațiilor
+  f32 între ref și RTL (sqrt Newton: ref făcea `half·y·y` = `(half·y)·y`, RTL
+  `half·(y·y)` — rezultate f32 diferite). Regula de aur pentru transcendente:
+  ref-ul trebuie să facă EXACT aceleași operații primitive, în aceeași ordine ȘI
+  asociere, cu constante identice (biți f32 ≡ hex RTL). Verifică fiecare cu un
+  script.
 - Fixturi în poartă (Verilator, fiindcă lanțul `exp` e un netlist combinațional
   mare, lent în iverilog): `m7_activations_f32` (Exp/Sigmoid/Tanh), `m7_gelu`
-  (Gelu + Reciprocal). Toate PASS.
+  (Gelu + Reciprocal), `m7_transcendental` (Log/Sqrt/Erf/Sin/Cos), `m7_pow`.
+  Toate PASS, bit-exact RTL==ref.
 
-**M7b — transcendente rămase (neîncepute):** `Log`, `Sin`/`Cos`/`Tan`, `Erf`
-(deblochează `Gelu` mod `none`/erf), `Mish`, `Pow` (= `exp(y·log x)`), `Sqrt`
-(prototip Newton-4 pe rsqrt validat ≤ 1.4e-7 rel; RTL de scris), `Softplus`
-(= `log(1+exp x)`), și activările piecewise (Elu/Selu/Celu/LeakyRelu/PRelu/
+**M7b — transcendente rămase (neîncepute):** `Tan` (= sin/cos), `Mish`
+(= x·tanh(softplus)), `Softplus` (= log(1+exp)), `Asin`/`Acos`/`Atan` și
+hiperbolicele inverse, și activările piecewise (Elu/Selu/Celu/LeakyRelu/PRelu/
 HardSigmoid/HardSwish/Clip/Sign/Floor/Ceil/Round/IsNaN/IsInf), binarele
 `Mod`/`BitShift`, variadicii `Sum`/`Mean`/`Max`/`Min`. Rețeta e dovedită (vezi
 mai sus): nucleu polinomial/Newton + ref cu aceleași operații + constante
-identice + fuzz la bit-exact.
+identice + fuzz la bit-exact. **Gelu mod `none`** (erf) se poate activa acum că
+`erf` există.
 
 **Notă Verilog-2001 (steering):** funcțiile de sistem `$exp`/`$ln`/`$pow`/`$sqrt`
 există în Verilog-2001 dar operează pe `real` (double, nesintetizabil) și sunt

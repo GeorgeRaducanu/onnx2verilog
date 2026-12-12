@@ -4,7 +4,7 @@ NU edita manual: regenerează cu `.venv/bin/python scripts/catalog.py`. Reconcil
 
 Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau alias de formă), **stub**, **missing** (fără template), **out-of-scope** (plan v5 §5).
 
-**Acoperit:** 51/201 operatori în scop = **25.4%** (26 în afara scopului, 227 total).
+**Acoperit:** 57/201 operatori în scop = **28.4%** (26 în afara scopului, 227 total).
 
 | Operator | Domeniu | Ultima ver. | Funcție? | Stare | Notă |
 |---|---|---|---|---|---|
@@ -47,7 +47,7 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | Conv | ai.onnx | 22 |  | missing |  |
 | ConvInteger | ai.onnx | 10 |  | missing |  |
 | ConvTranspose | ai.onnx | 22 |  | missing |  |
-| Cos | ai.onnx | 22 |  | missing |  |
+| Cos | ai.onnx | 22 |  | ready |  |
 | Cosh | ai.onnx | 22 |  | missing |  |
 | CumProd | ai.onnx | 26 |  | missing |  |
 | CumSum | ai.onnx | 14 |  | missing |  |
@@ -62,7 +62,7 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | Einsum | ai.onnx | 28 |  | missing |  |
 | Elu | ai.onnx | 22 | da | missing |  |
 | Equal | ai.onnx | 19 |  | ready |  |
-| Erf | ai.onnx | 13 |  | missing |  |
+| Erf | ai.onnx | 13 |  | ready |  |
 | Exp | ai.onnx | 13 |  | ready |  |
 | Expand | ai.onnx | 13 |  | ready |  |
 | EyeLike | ai.onnx | 22 |  | missing |  |
@@ -99,7 +99,7 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | Less | ai.onnx | 13 |  | ready |  |
 | LessOrEqual | ai.onnx | 16 | da | ready |  |
 | LinearAttention | ai.onnx | 27 | da | missing |  |
-| Log | ai.onnx | 13 |  | missing |  |
+| Log | ai.onnx | 13 |  | ready |  |
 | LogSoftmax | ai.onnx | 13 | da | missing |  |
 | Loop | ai.onnx | 25 |  | missing |  |
 | LpNormalization | ai.onnx | 22 |  | missing |  |
@@ -130,7 +130,7 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | Or | ai.onnx | 7 |  | ready |  |
 | PRelu | ai.onnx | 16 | da | missing |  |
 | Pad | ai.onnx | 25 |  | ready |  |
-| Pow | ai.onnx | 15 |  | missing |  |
+| Pow | ai.onnx | 15 |  | ready |  |
 | QLinearConv | ai.onnx | 10 |  | missing |  |
 | QLinearMatMul | ai.onnx | 21 |  | ready |  |
 | QuantizeLinear | ai.onnx | 28 |  | ready |  |
@@ -177,7 +177,7 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | Shrink | ai.onnx | 9 | da | missing |  |
 | Sigmoid | ai.onnx | 13 |  | ready |  |
 | Sign | ai.onnx | 13 |  | missing |  |
-| Sin | ai.onnx | 22 |  | missing |  |
+| Sin | ai.onnx | 22 |  | ready |  |
 | Sinh | ai.onnx | 22 |  | missing |  |
 | Size | ai.onnx | 25 |  | missing |  |
 | Slice | ai.onnx | 13 |  | ready |  |
@@ -188,7 +188,7 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | SpaceToDepth | ai.onnx | 28 | da | missing |  |
 | Split | ai.onnx | 18 |  | ready |  |
 | SplitToSequence | ai.onnx | 24 |  | missing |  |
-| Sqrt | ai.onnx | 13 |  | missing |  |
+| Sqrt | ai.onnx | 13 |  | ready |  |
 | Squeeze | ai.onnx | 25 |  | alias | operator de formă (fără hardware) |
 | StringConcat | ai.onnx | 20 |  | out-of-scope | string-uri |
 | StringNormalizer | ai.onnx | 10 |  | out-of-scope | string-uri |

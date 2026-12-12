@@ -715,6 +715,30 @@ def m7_gelu():
     return _finish(graph, "m7_gelu", golden_args="--kinds random --frange 6")
 
 
+def m7_transcendental():
+    """Transcendente unare f32 (M7): Log, Sqrt, Erf, Sin, Cos (nuclee polinomiale
+    partajate). Clasa T (toleranță vs ORT), bit-exact RTL==ref."""
+    x = helper.make_tensor_value_info("X", TensorProto.FLOAT, [1, 6])
+    outs, nodes = [], []
+    for op in ["Log", "Sqrt", "Erf", "Sin", "Cos"]:
+        o = "Y" + op
+        outs.append(helper.make_tensor_value_info(o, TensorProto.FLOAT, [1, 6]))
+        nodes.append(helper.make_node(op, ["X"], [o], name=op.lower()))
+    graph = helper.make_graph(nodes, "m7_transcendental", [x], outs)
+    # frange 4: Log/Sqrt primesc și negative (-> NaN, tratat la fel de ref și RTL).
+    return _finish(graph, "m7_transcendental", golden_args="--kinds random --frange 4")
+
+
+def m7_pow():
+    """Pow(a,b)=exp(b·log a) f32 (M7, clasa T). Baze pozitive (a>0)."""
+    a = helper.make_tensor_value_info("A", TensorProto.FLOAT, [1, 6])
+    b = helper.make_tensor_value_info("B", TensorProto.FLOAT, [1, 6])
+    o = helper.make_tensor_value_info("O", TensorProto.FLOAT, [1, 6])
+    node = helper.make_node("Pow", ["A", "B"], ["O"], name="pow0")
+    graph = helper.make_graph([node], "m7_pow", [a, b], [o])
+    return _finish(graph, "m7_pow", golden_args="--kinds random --frange 4")
+
+
 MODELS = {
     "m0_add_relu": m0_add_relu,
     "m1_mlp_i32": m1_mlp_i32,
@@ -749,6 +773,8 @@ MODELS = {
     "m7_activations_f32": m7_activations_f32,
     "m7_pow_div": m7_pow_div,
     "m7_gelu": m7_gelu,
+    "m7_transcendental": m7_transcendental,
+    "m7_pow": m7_pow,
 }
 for _dt in ["f32", "f64", "f16", "bf16", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bool"]:
     MODELS[f"m1_identity_{_dt}"] = _make_identity(_dt)

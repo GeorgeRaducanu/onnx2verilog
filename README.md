@@ -109,9 +109,8 @@ Milestones are built one at a time, each from the previous git tag:
 - **m6** — data movement (Transpose, Slice, Pad, Tile, Expand, Concat, Split,
   Where, Gather, ArgMax/ArgMin) via a shared index-map template
 - **m7** — element-wise completion: class E (Div, comparisons, logic, bitwise)
-  and f32 transcendentals (Exp, Sigmoid, Tanh, Gelu, Reciprocal) via a shared
-  polynomial `exp` kernel, bit-exact RTL==ref. Remaining transcendentals
-  (Log, Sin, Erf, Sqrt, Pow, …) are staged for m7b.
+  and f32 transcendentals (Exp, Sigmoid, Tanh, Gelu, Reciprocal, Log, Sqrt, Erf,
+  Sin, Cos, Pow) via shared polynomial/Newton kernels, bit-exact RTL==ref.
 
 Operator coverage is tracked in `docs/coverage.md` (regenerate with
 `.venv/bin/python scripts/catalog.py`); run `templates list --coverage` for the

@@ -70,6 +70,11 @@ fn activation_op_code(op: &str) -> Option<i64> {
         "Tanh" => 2,
         "Reciprocal" => 3,
         "Gelu" => 4,
+        "Log" => 5,
+        "Sqrt" => 6,
+        "Erf" => 7,
+        "Sin" => 8,
+        "Cos" => 9,
         _ => return None,
     })
 }
@@ -665,7 +670,9 @@ pub fn provide(graph: &Graph, node: &Node, _out_dtype: DType) -> Result<Vec<(Str
         return match node.op_type.as_str() {
             "Add" | "Sub" | "Mul" | "Max" | "Min" | "Div" => fp_binary(graph, node),
             "Relu" | "Neg" | "Abs" => fp_unary(graph, node),
-            "Exp" | "Sigmoid" | "Tanh" | "Reciprocal" | "Gelu" => fp_activation(graph, node),
+            "Exp" | "Sigmoid" | "Tanh" | "Reciprocal" | "Gelu" | "Log" | "Sqrt" | "Erf" | "Sin"
+            | "Cos" => fp_activation(graph, node),
+            "Pow" => pow_params(graph, node),
             "MatMul" => fp_matmul(graph, node),
             "Gemm" => fp_gemm(graph, node),
             "Cast" => cast_fp_int(graph, node),
@@ -739,6 +746,44 @@ pub fn fp_unary(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
         ("OP".into(), op_code),
         ("NUMEL".into(), out_t.numel() as i64),
         ("AW_IN0".into(), addr_width(a.numel()) as i64),
+        ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
+    ])
+}
+
+/// Parametrii `Pow` f32 (schelet `o2v_fp_pow`): broadcast rank-4 pentru a și b.
+pub fn pow_params(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
+    let ins = inputs(node, 2)?;
+    let out_t = output(graph, node)?;
+    if out_t.dtype != DType::F32 {
+        return Err(Error::Unsupported(format!(
+            "o2v_fp_pow: Pow f32 only în M7 (dtype {}, nod {:?})",
+            out_t.dtype.name(),
+            node.name
+        )));
+    }
+    let a = tensor(graph, ins[0], node)?;
+    let b = tensor(graph, ins[1], node)?;
+    let d = pad4(&out_t.shape);
+    let sa = broadcast_strides4(&out_t.shape, &a.shape);
+    let sb = broadcast_strides4(&out_t.shape, &b.shape);
+    Ok(vec![
+        ("EXP".into(), 8),
+        ("MAN".into(), 23),
+        ("NUMEL".into(), out_t.numel() as i64),
+        ("D0".into(), d[0] as i64),
+        ("D1".into(), d[1] as i64),
+        ("D2".into(), d[2] as i64),
+        ("D3".into(), d[3] as i64),
+        ("A0".into(), sa[0] as i64),
+        ("A1".into(), sa[1] as i64),
+        ("A2".into(), sa[2] as i64),
+        ("A3".into(), sa[3] as i64),
+        ("B0".into(), sb[0] as i64),
+        ("B1".into(), sb[1] as i64),
+        ("B2".into(), sb[2] as i64),
+        ("B3".into(), sb[3] as i64),
+        ("AW_IN0".into(), addr_width(a.numel()) as i64),
+        ("AW_IN1".into(), addr_width(b.numel()) as i64),
         ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
     ])
 }

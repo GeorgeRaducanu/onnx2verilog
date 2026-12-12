@@ -69,6 +69,8 @@ ce e dezactivat și pe ce cale se verifică totuși NaN/inf (dacă există una).
 | And/Or/Xor/Not | `bool...->bool` | E | ort | nu | M7 logic. |
 | BitwiseAnd/Or/Xor/Not | `<int>...-><int>` | E | ort | nu | M7 bitwise. |
 | Exp/Sigmoid/Tanh/Gelu | `f32->f32` | T | ort | nu | M7; nucleu polinomial o2v_exp; bit-exact RTL==ref, toleranță vs ORT. `--frange` mărginește. |
+| Log/Sqrt/Erf/Sin/Cos | `f32->f32` | T | ort | nu | M7; nuclee o2v_log/sqrt/erf/sincos; bit-exact RTL==ref. Log/Sqrt(neg)→NaN. |
+| Pow | `f32,f32->f32` | T | ort | nu | M7; = exp(b·log a) (o2v_fp_pow); a>0, b==0→1, a==0→0. |
 | Reciprocal | `f32->f32` | E | ort | nu | M7; 1/x via o2v_fp_div (exact). |
 
 Legenda semnăturilor: `<t>` = un tip repetat pe toate pozițiile; signatura reală

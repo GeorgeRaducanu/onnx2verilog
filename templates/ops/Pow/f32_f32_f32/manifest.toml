@@ -1,0 +1,10 @@
+op      = "Pow"
+sig     = "f32,f32->f32"
+module  = "o2v_fp_pow"
+deps    = ["lib/o2v_fp_add.v", "lib/o2v_fp_mul.v", "lib/o2v_fp_div.v", "lib/o2v_fp_to_int_rne.v", "lib/o2v_int_to_fp.v", "lib/o2v_exp.v", "lib/o2v_log.v", "lib/o2v_fp_pow.v"]
+inputs  = 2
+params  = ["EXP", "MAN", "NUMEL", "D0", "D1", "D2", "D3", "A0", "A1", "A2", "A3", "B0", "B1", "B2", "B3", "AW_IN0", "AW_IN1", "AW_OUT"]
+class   = "T"
+opset   = [7, 21]
+special = false
+status  = "ready"

@@ -1,0 +1,10 @@
+op      = "Cos"
+sig     = "f32->f32"
+module  = "o2v_fp_activation"
+deps    = ["lib/o2v_fp_add.v", "lib/o2v_fp_mul.v", "lib/o2v_fp_div.v", "lib/o2v_fp_to_int_rne.v", "lib/o2v_int_to_fp.v", "lib/o2v_exp.v", "lib/o2v_log.v", "lib/o2v_sqrt.v", "lib/o2v_erf.v", "lib/o2v_sincos.v", "lib/o2v_fp_activation.v"]
+inputs  = 1
+params  = ["EXP", "MAN", "OP", "NUMEL", "AW_IN0", "AW_OUT"]
+class   = "T"
+opset   = [6, 21]
+special = false
+status  = "ready"

@@ -102,6 +102,14 @@ module o2v_fp_activation #(
     wire [31:0] gelu_y;
     o2v_fp_mul #(.EXP(8), .MAN(23)) g_m6 (.a(g_hx), .b(g_1pt), .y(gelu_y));
 
+    // --- Log / Sqrt / Erf / Sin / Cos (nuclee combinaționale dedicate) ---
+    wire [31:0] log_y, sqrt_y, erf_y, sin_y, cos_y;
+    o2v_log    #(.EXP(8),.MAN(23))           u_log  (.x(x), .y(log_y));
+    o2v_sqrt   #(.EXP(8),.MAN(23))           u_sqrt (.x(x), .y(sqrt_y));
+    o2v_erf    #(.EXP(8),.MAN(23))           u_erf  (.x(x), .y(erf_y));
+    o2v_sincos #(.EXP(8),.MAN(23),.IS_COS(0)) u_sin (.x(x), .y(sin_y));
+    o2v_sincos #(.EXP(8),.MAN(23),.IS_COS(1)) u_cos (.x(x), .y(cos_y));
+
     reg [W-1:0] result;
     always @(*) begin
         case (OP)
@@ -110,6 +118,11 @@ module o2v_fp_activation #(
             2: result = tanh_y;   // Tanh
             3: result = recip_y;  // Reciprocal
             4: result = gelu_y;   // Gelu (tanh)
+            5: result = log_y;    // Log
+            6: result = sqrt_y;   // Sqrt
+            7: result = erf_y;    // Erf
+            8: result = sin_y;    // Sin
+            9: result = cos_y;    // Cos
             default: result = {W{1'b0}};
         endcase
     end

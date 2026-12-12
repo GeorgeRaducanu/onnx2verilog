@@ -118,6 +118,11 @@ fn transcendental_unary(
             "Tanh" => transcendental::tanh_f32(x),
             "Reciprocal" => transcendental::reciprocal_f32(x),
             "Gelu" => transcendental::gelu_f32(x),
+            "Log" => transcendental::log_f32(x),
+            "Sqrt" => transcendental::sqrt_f32(x),
+            "Erf" => transcendental::erf_f32(x),
+            "Sin" => transcendental::sin_f32(x),
+            "Cos" => transcendental::cos_f32(x),
             _ => f32::NAN,
         }
     };
@@ -140,6 +145,37 @@ fn transcendental_unary(
                 )))
             }
         }
+    }
+    Ok(RefOutput {
+        dtype: out_dtype,
+        shape: out_shape.to_vec(),
+        raw: out,
+    })
+}
+
+/// `Pow(a, b) = exp(b·log a)`, f32, cu broadcast. Clasa T. f32 only în M7.
+fn pow_binary(out_dtype: DType, out_shape: &[usize], inputs: &[RefInput]) -> Result<RefOutput> {
+    if inputs.len() != 2 {
+        return Err(Error::Unsupported(format!(
+            "Pow: aștept 2 intrări, am {}",
+            inputs.len()
+        )));
+    }
+    if out_dtype != DType::F32 {
+        return Err(Error::Unsupported(format!(
+            "Pow: f32 only în M7 (dtype {})",
+            out_dtype.name()
+        )));
+    }
+    let (a, b) = (&inputs[0], &inputs[1]);
+    let numel: usize = out_shape.iter().product::<usize>().max(1);
+    let mut out = Vec::with_capacity(numel * 4);
+    for k in 0..numel {
+        let ia = broadcast_src_index(out_shape, a.shape, k);
+        let ib = broadcast_src_index(out_shape, b.shape, k);
+        let va = float::read_f32(a.raw, ia);
+        let vb = float::read_f32(b.raw, ib);
+        float::write_f32(&mut out, transcendental::pow_f32(va, vb));
     }
     Ok(RefOutput {
         dtype: out_dtype,
@@ -508,9 +544,9 @@ fn eval_single(
                 float::binary(op, out_dtype, out_shape, inputs)
             }
             "Relu" | "Neg" | "Abs" => float::unary(op, out_dtype, out_shape, inputs),
-            "Exp" | "Sigmoid" | "Tanh" | "Reciprocal" | "Gelu" => {
-                transcendental_unary(op, out_dtype, out_shape, inputs)
-            }
+            "Exp" | "Sigmoid" | "Tanh" | "Reciprocal" | "Gelu" | "Log" | "Sqrt" | "Erf" | "Sin"
+            | "Cos" => transcendental_unary(op, out_dtype, out_shape, inputs),
+            "Pow" => pow_binary(out_dtype, out_shape, inputs),
             "MatMul" => float::matmul(out_dtype, out_shape, inputs),
             "Gemm" => {
                 let alpha = attr_f32(attrs, "alpha", 1.0);

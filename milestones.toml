@@ -46,7 +46,7 @@ max_cases = 40
 # f32 (Exp/Sigmoid/Tanh, nucleu polinomial o2v_exp). Activările folosesc Verilator
 # (netlist combinațional mare: iverilog e prea lent pe lanțul exp).
 [m7]
-models    = ["m7_logic_cmp", "m7_pow_div", "m7_activations_f32", "m7_gelu"]
-ops       = ["Div", "Equal", "Greater", "Less", "GreaterOrEqual", "LessOrEqual", "And", "Or", "Xor", "Not", "BitwiseAnd", "BitwiseOr", "BitwiseXor", "BitwiseNot", "Exp", "Sigmoid", "Tanh", "Reciprocal", "Gelu"]
+models    = ["m7_logic_cmp", "m7_pow_div", "m7_activations_f32", "m7_gelu", "m7_transcendental", "m7_pow"]
+ops       = ["Div", "Equal", "Greater", "Less", "GreaterOrEqual", "LessOrEqual", "And", "Or", "Xor", "Not", "BitwiseAnd", "BitwiseOr", "BitwiseXor", "BitwiseNot", "Exp", "Sigmoid", "Tanh", "Reciprocal", "Gelu", "Log", "Sqrt", "Erf", "Sin", "Cos", "Pow"]
 sim       = "verilator"
 max_cases = 40

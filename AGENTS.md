@@ -5,7 +5,8 @@ Transcriere fidelă op-cu-op ONNX → Verilog-2001. Vezi `docs/SPEC.md`.
 ## Stare și plan
 - Implementat: M0–M7 (tag-uri `m0`..`m7` pe `master`). Vezi `docs/STATUS.md`.
   M7 = clasa E (Div/comparații/logic/bitwise) + transcendente f32 bit-exacte
-  (Exp/Sigmoid/Tanh/Gelu/Reciprocal); restul (Log/Sin/Erf/Sqrt/Pow/...) → M7b.
+  (Exp/Sigmoid/Tanh/Gelu/Reciprocal/Log/Sqrt/Erf/Sin/Cos/Pow); vezi STATUS §M7b
+  pentru restul (Tan/Mish/Softplus/activări piecewise).
 - Planul pentru M8+ (reduceri/normalizări/Softmax, CNN, transformere, ...):
   `docs/PLAN_V5.md`. Backlog-uri documentate per milestone în STATUS.md.
 - Contractul template-urilor: `docs/TEMPLATE_CONTRACT.md`.
