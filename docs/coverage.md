@@ -4,7 +4,7 @@ NU edita manual: regenerează cu `.venv/bin/python scripts/catalog.py`. Reconcil
 
 Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau alias de formă), **stub**, **missing** (fără template), **out-of-scope** (plan v5 §5).
 
-**Acoperit:** 32/201 operatori în scop = **15.9%** (26 în afara scopului, 227 total).
+**Acoperit:** 46/201 operatori în scop = **22.9%** (26 în afara scopului, 227 total).
 
 | Operator | Domeniu | Ultima ver. | Funcție? | Stare | Notă |
 |---|---|---|---|---|---|
@@ -13,7 +13,7 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | Acosh | ai.onnx | 22 |  | missing |  |
 | Add | ai.onnx | 14 |  | ready |  |
 | AffineGrid | ai.onnx | 20 | da | missing |  |
-| And | ai.onnx | 7 |  | missing |  |
+| And | ai.onnx | 7 |  | ready |  |
 | ArgMax | ai.onnx | 13 |  | ready |  |
 | ArgMin | ai.onnx | 13 |  | ready |  |
 | Asin | ai.onnx | 22 |  | missing |  |
@@ -26,10 +26,10 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | Bernoulli | ai.onnx | 22 | da | out-of-scope | nedeterminist |
 | BitCast | ai.onnx | 26 |  | missing |  |
 | BitShift | ai.onnx | 28 |  | missing |  |
-| BitwiseAnd | ai.onnx | 18 |  | missing |  |
-| BitwiseNot | ai.onnx | 18 |  | missing |  |
-| BitwiseOr | ai.onnx | 18 |  | missing |  |
-| BitwiseXor | ai.onnx | 18 |  | missing |  |
+| BitwiseAnd | ai.onnx | 18 |  | ready |  |
+| BitwiseNot | ai.onnx | 18 |  | ready |  |
+| BitwiseOr | ai.onnx | 18 |  | ready |  |
+| BitwiseXor | ai.onnx | 18 |  | ready |  |
 | BlackmanWindow | ai.onnx | 17 | da | missing |  |
 | Cast | ai.onnx | 28 |  | ready |  |
 | CastLike | ai.onnx | 25 | da | missing |  |
@@ -56,14 +56,14 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | DepthToSpace | ai.onnx | 28 | da | missing |  |
 | DequantizeLinear | ai.onnx | 28 |  | ready |  |
 | Det | ai.onnx | 22 |  | missing |  |
-| Div | ai.onnx | 14 |  | missing |  |
+| Div | ai.onnx | 14 |  | ready |  |
 | Dropout | ai.onnx | 22 |  | alias | operator de formă (fără hardware) |
 | DynamicQuantizeLinear | ai.onnx | 11 | da | missing |  |
 | Einsum | ai.onnx | 28 |  | missing |  |
 | Elu | ai.onnx | 22 | da | missing |  |
-| Equal | ai.onnx | 19 |  | missing |  |
+| Equal | ai.onnx | 19 |  | ready |  |
 | Erf | ai.onnx | 13 |  | missing |  |
-| Exp | ai.onnx | 13 |  | missing |  |
+| Exp | ai.onnx | 13 |  | stub |  |
 | Expand | ai.onnx | 13 |  | ready |  |
 | EyeLike | ai.onnx | 22 |  | missing |  |
 | Flatten | ai.onnx | 25 |  | alias | operator de formă (fără hardware) |
@@ -77,8 +77,8 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | GlobalAveragePool | ai.onnx | 22 |  | missing |  |
 | GlobalLpPool | ai.onnx | 22 |  | missing |  |
 | GlobalMaxPool | ai.onnx | 22 |  | missing |  |
-| Greater | ai.onnx | 13 |  | missing |  |
-| GreaterOrEqual | ai.onnx | 16 | da | missing |  |
+| Greater | ai.onnx | 13 |  | ready |  |
+| GreaterOrEqual | ai.onnx | 16 | da | ready |  |
 | GridSample | ai.onnx | 22 |  | missing |  |
 | GroupNormalization | ai.onnx | 21 | da | missing |  |
 | HammingWindow | ai.onnx | 17 | da | missing |  |
@@ -96,8 +96,8 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | LSTM | ai.onnx | 22 |  | missing |  |
 | LayerNormalization | ai.onnx | 17 | da | missing |  |
 | LeakyRelu | ai.onnx | 16 | da | missing |  |
-| Less | ai.onnx | 13 |  | missing |  |
-| LessOrEqual | ai.onnx | 16 | da | missing |  |
+| Less | ai.onnx | 13 |  | ready |  |
+| LessOrEqual | ai.onnx | 16 | da | ready |  |
 | LinearAttention | ai.onnx | 27 | da | missing |  |
 | Log | ai.onnx | 13 |  | missing |  |
 | LogSoftmax | ai.onnx | 13 | da | missing |  |
@@ -122,12 +122,12 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | NegativeLogLikelihoodLoss | ai.onnx | 22 | da | missing |  |
 | NonMaxSuppression | ai.onnx | 11 |  | out-of-scope | formă dependentă de date; NMS rămâne în afara RTL |
 | NonZero | ai.onnx | 13 |  | out-of-scope | formă de ieșire dependentă de date |
-| Not | ai.onnx | 1 |  | missing |  |
+| Not | ai.onnx | 1 |  | ready |  |
 | OneHot | ai.onnx | 28 |  | missing |  |
 | Optional | ai.onnx | 28 |  | missing |  |
 | OptionalGetElement | ai.onnx | 28 |  | missing |  |
 | OptionalHasElement | ai.onnx | 28 |  | missing |  |
-| Or | ai.onnx | 7 |  | missing |  |
+| Or | ai.onnx | 7 |  | ready |  |
 | PRelu | ai.onnx | 16 | da | missing |  |
 | Pad | ai.onnx | 25 |  | ready |  |
 | Pow | ai.onnx | 15 |  | missing |  |
@@ -175,7 +175,7 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | SequenceMap | ai.onnx | 17 | da | missing |  |
 | Shape | ai.onnx | 25 |  | missing |  |
 | Shrink | ai.onnx | 9 | da | missing |  |
-| Sigmoid | ai.onnx | 13 |  | missing |  |
+| Sigmoid | ai.onnx | 13 |  | stub |  |
 | Sign | ai.onnx | 13 |  | missing |  |
 | Sin | ai.onnx | 22 |  | missing |  |
 | Sinh | ai.onnx | 22 |  | missing |  |
@@ -198,7 +198,7 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | SwiGLU | ai.onnx | 28 | da | missing |  |
 | Swish | ai.onnx | 24 | da | missing |  |
 | Tan | ai.onnx | 22 |  | missing |  |
-| Tanh | ai.onnx | 13 |  | missing |  |
+| Tanh | ai.onnx | 13 |  | stub |  |
 | TensorScatter | ai.onnx | 24 |  | missing |  |
 | TfIdfVectorizer | ai.onnx | 9 |  | out-of-scope | string-uri |
 | ThresholdedRelu | ai.onnx | 22 | da | missing |  |
@@ -210,7 +210,7 @@ Opset `ai.onnx` = 28, `ai.onnx.ml` = 5. Stare: **ready** (template ready sau ali
 | Unsqueeze | ai.onnx | 25 |  | alias | operator de formă (fără hardware) |
 | Upsample | ai.onnx | 10 |  | missing |  |
 | Where | ai.onnx | 16 |  | ready |  |
-| Xor | ai.onnx | 7 |  | missing |  |
+| Xor | ai.onnx | 7 |  | ready |  |
 | ArrayFeatureExtractor | ai.onnx.ml | 1 |  | missing |  |
 | Binarizer | ai.onnx.ml | 1 |  | missing |  |
 | CastMap | ai.onnx.ml | 1 |  | out-of-scope | tip non-tensor (hartă) |

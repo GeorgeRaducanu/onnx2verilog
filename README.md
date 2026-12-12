@@ -72,7 +72,7 @@ cargo run -- templates list
 cargo test -q              # Rust unit tests
 cargo clippy -q -- -D warnings
 cargo fmt --check
-scripts/gate.sh m2         # full milestone gate (cumulative: m0 + m1 + m2)
+scripts/gate.sh m7         # full milestone gate (cumulative: m0 .. m7)
 ```
 
 The `fp_verify/` directory holds a standalone fuzzing harness that checks the
@@ -102,7 +102,19 @@ Milestones are built one at a time, each from the previous git tag:
 - **m0** — integer element-wise and sequential MatMul
 - **m1** — broadcasting, shape ops, casts, constants, more integer widths
 - **m2** — float32 IEEE-754 cores (add, mul, matmul, gemm, cast)
-- **m3** — f64, bf16, f16 (in progress)
+- **m3** — f64, bf16, f16 (`_acc` kernels: f32 accumulation, single final rounding)
+- **m4** — quantization (MatMulInteger, QuantizeLinear, DequantizeLinear, QLinearMatMul)
+- **m5** — coverage infrastructure (operator catalog, opset conversion, constant
+  folding, multi-output/variadic contract, Verilator simulation, CI)
+- **m6** — data movement (Transpose, Slice, Pad, Tile, Expand, Concat, Split,
+  Where, Gather, ArgMax/ArgMin) via a shared index-map template
+- **m7** — element-wise completion, class E (Div, comparisons, logic, bitwise);
+  transcendentals (Exp/Sigmoid/Tanh/…) are staged as `stub` for m7b
+
+Operator coverage is tracked in `docs/coverage.md` (regenerate with
+`.venv/bin/python scripts/catalog.py`); run `templates list --coverage` for the
+percentage. See `docs/STATUS.md` for the per-operator state and the documented
+backlog.
 
 ## License
 

@@ -306,7 +306,7 @@ pub(crate) fn f64_to_bf16(v: f64) -> u16 {
 
 /// Valoarea de lucru a unui element float, în f64 (suficient pentru a
 /// reprezenta exact f32/f16/bf16 și nativ f64).
-fn read_fp(raw: &[u8], idx: usize, dtype: DType) -> f64 {
+pub(crate) fn read_fp(raw: &[u8], idx: usize, dtype: DType) -> f64 {
     match dtype {
         DType::F32 => {
             let off = idx * 4;
@@ -338,13 +338,13 @@ fn read_fp(raw: &[u8], idx: usize, dtype: DType) -> f64 {
 }
 
 /// Citește un element f32 din octeți LE (pentru căile native f32).
-fn read_f32(raw: &[u8], idx: usize) -> f32 {
+pub(crate) fn read_f32(raw: &[u8], idx: usize) -> f32 {
     let off = idx * 4;
     f32::from_le_bytes([raw[off], raw[off + 1], raw[off + 2], raw[off + 3]])
 }
 
 /// Scrie un f32 ca octeți LE, canonizând orice NaN la 0x7FC00000.
-fn write_f32(out: &mut Vec<u8>, v: f32) {
+pub(crate) fn write_f32(out: &mut Vec<u8>, v: f32) {
     let bits = if v.is_nan() {
         F32_CANON_NAN
     } else {
@@ -356,7 +356,7 @@ fn write_f32(out: &mut Vec<u8>, v: f32) {
 /// Scrie o valoare float (dată ca f32 de lucru) în dtype-ul țintă, cu
 /// canonizarea NaN per tip. Folosit pentru căile f16/bf16 (rotunjire o singură
 /// dată) și f32.
-fn write_fp_f32(out: &mut Vec<u8>, v: f32, dtype: DType) {
+pub(crate) fn write_fp_f32(out: &mut Vec<u8>, v: f32, dtype: DType) {
     match dtype {
         DType::F32 => write_f32(out, v),
         DType::F16 => {

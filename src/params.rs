@@ -62,12 +62,44 @@ fn binary_op_code(op: &str) -> Option<i64> {
     })
 }
 
+/// Codul `OP` pentru scheletul `o2v_fp_activation` (transcendente M7).
+fn activation_op_code(op: &str) -> Option<i64> {
+    Some(match op {
+        "Exp" => 0,
+        "Sigmoid" => 1,
+        "Tanh" => 2,
+        _ => return None,
+    })
+}
+
 /// Codul `OP` pentru scheletul `o2v_ew_unary`.
 fn unary_op_code(op: &str) -> Option<i64> {
     Some(match op {
         "Relu" => 0,
         "Neg" => 1,
         "Abs" => 2,
+        _ => return None,
+    })
+}
+
+/// Codul `OP` pentru scheletul `o2v_cmp` (comparații -> bool).
+fn cmp_op_code(op: &str) -> Option<i64> {
+    Some(match op {
+        "Equal" => 0,
+        "Greater" => 1,
+        "Less" => 2,
+        "GreaterOrEqual" => 3,
+        "LessOrEqual" => 4,
+        _ => return None,
+    })
+}
+
+/// Codul `OP` pentru scheletul `o2v_bitwise` (And/Or/Xor și Bitwise*).
+fn bitwise_op_code(op: &str) -> Option<i64> {
+    Some(match op {
+        "And" | "BitwiseAnd" => 0,
+        "Or" | "BitwiseOr" => 1,
+        "Xor" | "BitwiseXor" => 2,
         _ => return None,
     })
 }
@@ -184,6 +216,113 @@ pub fn ew_unary(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
     Ok(vec![
         ("W".into(), out_t.dtype.bits() as i64),
         ("SGN".into(), sgn),
+        ("OP".into(), op_code),
+        ("NUMEL".into(), out_t.numel() as i64),
+        ("AW_IN0".into(), addr_width(a.numel()) as i64),
+        ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
+    ])
+}
+
+/// Parametrii unei comparații elementwise -> bool (schelet `o2v_cmp`).
+/// Intrările au aceeași lățime WI (int sau float); ieșirea e bool (8 biți).
+pub fn cmp(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
+    let ins = inputs(node, 2)?;
+    let out_t = output(graph, node)?;
+    let a = tensor(graph, ins[0], node)?;
+    let b = tensor(graph, ins[1], node)?;
+    if a.dtype != b.dtype {
+        return Err(Error::Unsupported(format!(
+            "o2v_cmp {}: intrări de tipuri diferite {} vs {}",
+            node.name,
+            a.dtype.name(),
+            b.dtype.name()
+        )));
+    }
+    let d = pad4(&out_t.shape);
+    let sa = broadcast_strides4(&out_t.shape, &a.shape);
+    let sb = broadcast_strides4(&out_t.shape, &b.shape);
+    let op_code = cmp_op_code(&node.op_type)
+        .ok_or_else(|| Error::Unsupported(format!("o2v_cmp op {}", node.op_type)))?;
+    let is_float = a.dtype.is_float();
+    let (exp, man) = if is_float {
+        float_exp_man(a.dtype)
+            .ok_or_else(|| Error::Unsupported(format!("o2v_cmp dtype {}", a.dtype.name())))?
+    } else {
+        (8, 23) // neutilizat când IS_FLOAT=0, dar trimis ca literal valid
+    };
+    Ok(vec![
+        ("WI".into(), a.dtype.bits() as i64),
+        ("SGN".into(), if a.dtype.is_signed_int() { 1 } else { 0 }),
+        ("OP".into(), op_code),
+        ("IS_FLOAT".into(), if is_float { 1 } else { 0 }),
+        ("EXP".into(), exp),
+        ("MAN".into(), man),
+        ("NUMEL".into(), out_t.numel() as i64),
+        ("D0".into(), d[0] as i64),
+        ("D1".into(), d[1] as i64),
+        ("D2".into(), d[2] as i64),
+        ("D3".into(), d[3] as i64),
+        ("A0".into(), sa[0] as i64),
+        ("A1".into(), sa[1] as i64),
+        ("A2".into(), sa[2] as i64),
+        ("A3".into(), sa[3] as i64),
+        ("B0".into(), sb[0] as i64),
+        ("B1".into(), sb[1] as i64),
+        ("B2".into(), sb[2] as i64),
+        ("B3".into(), sb[3] as i64),
+        ("AW_IN0".into(), addr_width(a.numel()) as i64),
+        ("AW_IN1".into(), addr_width(b.numel()) as i64),
+        ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
+    ])
+}
+
+/// Parametrii unui op logic/bitwise binar (schelet `o2v_bitwise`): And/Or/Xor
+/// pe bool și BitwiseAnd/Or/Xor pe întregi, cu broadcast rank-4.
+pub fn bitwise(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
+    let ins = inputs(node, 2)?;
+    let out_t = output(graph, node)?;
+    let a = tensor(graph, ins[0], node)?;
+    let b = tensor(graph, ins[1], node)?;
+    let d = pad4(&out_t.shape);
+    let sa = broadcast_strides4(&out_t.shape, &a.shape);
+    let sb = broadcast_strides4(&out_t.shape, &b.shape);
+    let op_code = bitwise_op_code(&node.op_type)
+        .ok_or_else(|| Error::Unsupported(format!("o2v_bitwise op {}", node.op_type)))?;
+    Ok(vec![
+        ("W".into(), out_t.dtype.bits() as i64),
+        ("OP".into(), op_code),
+        ("NUMEL".into(), out_t.numel() as i64),
+        ("D0".into(), d[0] as i64),
+        ("D1".into(), d[1] as i64),
+        ("D2".into(), d[2] as i64),
+        ("D3".into(), d[3] as i64),
+        ("A0".into(), sa[0] as i64),
+        ("A1".into(), sa[1] as i64),
+        ("A2".into(), sa[2] as i64),
+        ("A3".into(), sa[3] as i64),
+        ("B0".into(), sb[0] as i64),
+        ("B1".into(), sb[1] as i64),
+        ("B2".into(), sb[2] as i64),
+        ("B3".into(), sb[3] as i64),
+        ("AW_IN0".into(), addr_width(a.numel()) as i64),
+        ("AW_IN1".into(), addr_width(b.numel()) as i64),
+        ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
+    ])
+}
+
+/// Parametrii unui op logic/bitwise unar (schelet `o2v_bitwise_unary`):
+/// Not (logic, bool) sau BitwiseNot (întreg).
+pub fn bitwise_unary(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
+    let ins = inputs(node, 1)?;
+    let out_t = output(graph, node)?;
+    let a = tensor(graph, ins[0], node)?;
+    let op_code: i64 = match node.op_type.as_str() {
+        "Not" => 0,
+        "BitwiseNot" => 1,
+        other => return Err(Error::Unsupported(format!("o2v_bitwise_unary op {other}"))),
+    };
+    Ok(vec![
+        ("W".into(), out_t.dtype.bits() as i64),
         ("OP".into(), op_code),
         ("NUMEL".into(), out_t.numel() as i64),
         ("AW_IN0".into(), addr_width(a.numel()) as i64),
@@ -503,6 +642,11 @@ pub fn provide(graph: &Graph, node: &Node, _out_dtype: DType) -> Result<Vec<(Str
         "Concat" => return concat2(graph, node),
         "Gather" => return gather(graph, node),
         "ArgMax" | "ArgMin" => return argminmax(graph, node),
+        "Equal" | "Greater" | "Less" | "GreaterOrEqual" | "LessOrEqual" => return cmp(graph, node),
+        "And" | "Or" | "Xor" | "BitwiseAnd" | "BitwiseOr" | "BitwiseXor" => {
+            return bitwise(graph, node)
+        }
+        "Not" | "BitwiseNot" => return bitwise_unary(graph, node),
         _ => {}
     }
 
@@ -519,6 +663,7 @@ pub fn provide(graph: &Graph, node: &Node, _out_dtype: DType) -> Result<Vec<(Str
         return match node.op_type.as_str() {
             "Add" | "Sub" | "Mul" | "Max" | "Min" | "Div" => fp_binary(graph, node),
             "Relu" | "Neg" | "Abs" => fp_unary(graph, node),
+            "Exp" | "Sigmoid" | "Tanh" => fp_activation(graph, node),
             "MatMul" => fp_matmul(graph, node),
             "Gemm" => fp_gemm(graph, node),
             "Cast" => cast_fp_int(graph, node),
@@ -589,6 +734,32 @@ pub fn fp_unary(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
     Ok(vec![
         ("EXP".into(), exp),
         ("MAN".into(), man),
+        ("OP".into(), op_code),
+        ("NUMEL".into(), out_t.numel() as i64),
+        ("AW_IN0".into(), addr_width(a.numel()) as i64),
+        ("AW_OUT".into(), addr_width(out_t.numel()) as i64),
+    ])
+}
+
+/// Parametrii activărilor transcendente f32 (schelet `o2v_fp_activation`), M7.
+/// f32 only (nucleul o2v_exp e f32). f16/bf16/f64 → eroare (ref există, RTL nu).
+pub fn fp_activation(graph: &Graph, node: &Node) -> Result<Vec<(String, i64)>> {
+    let ins = inputs(node, 1)?;
+    let out_t = output(graph, node)?;
+    let a = tensor(graph, ins[0], node)?;
+    if out_t.dtype != DType::F32 {
+        return Err(Error::Unsupported(format!(
+            "o2v_fp_activation: {} f32 only în M7 (dtype {}, nod {:?})",
+            node.op_type,
+            out_t.dtype.name(),
+            node.name
+        )));
+    }
+    let op_code = activation_op_code(&node.op_type)
+        .ok_or_else(|| Error::Unsupported(format!("fp_activation op {}", node.op_type)))?;
+    Ok(vec![
+        ("EXP".into(), 8),
+        ("MAN".into(), 23),
         ("OP".into(), op_code),
         ("NUMEL".into(), out_t.numel() as i64),
         ("AW_IN0".into(), addr_width(a.numel()) as i64),

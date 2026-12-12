@@ -1,0 +1,11 @@
+op      = "BitwiseOr"
+sig     = "*"
+module  = "o2v_bitwise"
+deps    = ["lib/o2v_bitwise.v"]
+inputs  = 2
+outputs = 1
+params  = ["W", "OP", "NUMEL", "D0", "D1", "D2", "D3", "A0", "A1", "A2", "A3", "B0", "B1", "B2", "B3", "AW_IN0", "AW_IN1", "AW_OUT"]
+class   = "E"
+opset   = [18, 21]
+special = false
+status  = "ready"

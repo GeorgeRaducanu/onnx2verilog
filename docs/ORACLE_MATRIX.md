@@ -55,6 +55,20 @@ ce e dezactivat și pe ce cale se verifică totuși NaN/inf (dacă există una).
 | QuantizeLinear | `f32,f32,u8->u8` | R | ort | nu | `sat(rne(x/scale)+zp)`; `--frange` mărginește x (vezi `m4_qdq_chain`). |
 | Relu | `<t>-><t>` (toate float + toate int) | E | ort | nu | `max(x,0)`; NaN propagat după ONNX pe calea float. |
 | Sub | `<t>,<t>-><t>` (toate float + toate int) | E | ort | nu | ±inf/NaN pe calea f32 la nivel de model. |
+| Split | `<t>-><t>` (orice dtype, 2 ieșiri) | E | ort | nu | M5e; copiere contiguă (outer==1). |
+| Transpose | `<t>-><t>` (orice dtype) | E | ort | nu | M6 index-map (o2v_indexmap_copy). |
+| Slice | `<t>-><t>` (orice dtype) | E | ort | nu | M6; starts/ends/axes/steps inițializeri. |
+| Pad | `<t>-><t>` (orice dtype) | E | ort | nu | M6; doar mod `constant`. |
+| Tile / Expand | `<t>-><t>` (orice dtype) | E | ort | nu | M6 index-map. |
+| Concat | `<t>-><t>` (orice dtype, 2 intrări) | E | ort | nu | M6; contiguu (outer==1). |
+| Where | `bool,<t>,<t>-><t>` | E | ort | nu | M6; select cu broadcast. |
+| Gather | `<t>,idx-><t>` (axis 0) | E | ort | nu | M6; indici runtime i32/i64, mărginiți cu `--imax`. |
+| ArgMax / ArgMin | `<int>->i64` (ultima axă) | E | ort | nu | M6; tie `select_last_index`; float = backlog. |
+| Div | `<f>,<f>-><f>` (float) | E | ort | nu | M7; nucleu o2v_fp_div; `--frange` mărginește. |
+| Equal/Greater/Less/GreaterOrEqual/LessOrEqual | `<t>,<t>->bool` | E | ort | nu | M7; NaN → false (IEEE/ONNX); `-0==+0`. |
+| And/Or/Xor/Not | `bool...->bool` | E | ort | nu | M7 logic. |
+| BitwiseAnd/Or/Xor/Not | `<int>...-><int>` | E | ort | nu | M7 bitwise. |
+| Exp/Sigmoid/Tanh | `f32->f32` | T | — | nu | **stub** (M7b): RTL ne-bit-exact încă; vezi STATUS. |
 
 Legenda semnăturilor: `<t>` = un tip repetat pe toate pozițiile; signatura reală
 din manifest folosește virgule și `->` (ex. `f32,f32->f32`), iar numele de

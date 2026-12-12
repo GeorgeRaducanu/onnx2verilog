@@ -65,4 +65,4 @@ jobs:
 
       - name: Gate
         # Keep this target on the latest milestone tag (bump as milestones advance).
-        run: scripts/gate.sh m5 | tail -30
+        run: scripts/gate.sh m7 | tail -30

@@ -41,7 +41,8 @@ pub fn check_node(graph: &Graph, node: &Node) -> Result<()> {
         |name: &str| -> Option<&[usize]> { graph.tensors.get(name).map(|t| t.shape.as_slice()) };
 
     match node.op_type.as_str() {
-        "Add" | "Sub" | "Mul" | "Max" | "Min" => {
+        "Add" | "Sub" | "Mul" | "Max" | "Min" | "Equal" | "Greater" | "Less" | "GreaterOrEqual"
+        | "LessOrEqual" | "And" | "Or" | "Xor" | "BitwiseAnd" | "BitwiseOr" | "BitwiseXor" => {
             if node.inputs.len() != 2 {
                 return Err(Error::Shape {
                     op: node.op_type.clone(),
@@ -68,7 +69,7 @@ pub fn check_node(graph: &Graph, node: &Node) -> Result<()> {
             }
             Ok(())
         }
-        "Relu" | "Neg" | "Abs" => {
+        "Relu" | "Neg" | "Abs" | "Not" | "BitwiseNot" => {
             if node.inputs.len() != 1 {
                 return Err(Error::Shape {
                     op: node.op_type.clone(),

@@ -1,0 +1,11 @@
+op      = "BitwiseNot"
+sig     = "*"
+module  = "o2v_bitwise_unary"
+deps    = ["lib/o2v_bitwise_unary.v"]
+inputs  = 1
+outputs = 1
+params  = ["W", "OP", "NUMEL", "AW_IN0", "AW_OUT"]
+class   = "E"
+opset   = [18, 21]
+special = false
+status  = "ready"

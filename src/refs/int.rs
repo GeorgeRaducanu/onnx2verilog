@@ -147,6 +147,243 @@ pub fn unary(
     })
 }
 
+/// Citește un element float ca f64 (pentru comparații pe valoare). Doar dtype
+/// float; altele întorc 0.0 (nu se apelează pe întregi).
+fn read_float(raw: &[u8], dtype: DType, idx: usize) -> f64 {
+    match dtype {
+        DType::F32 => {
+            let o = idx * 4;
+            f32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]) as f64
+        }
+        DType::F64 => {
+            let o = idx * 8;
+            f64::from_le_bytes([
+                raw[o],
+                raw[o + 1],
+                raw[o + 2],
+                raw[o + 3],
+                raw[o + 4],
+                raw[o + 5],
+                raw[o + 6],
+                raw[o + 7],
+            ])
+        }
+        DType::F16 => {
+            let o = idx * 2;
+            crate::refs::float::f16_to_f32(u16::from_le_bytes([raw[o], raw[o + 1]])) as f64
+        }
+        DType::Bf16 => {
+            let o = idx * 2;
+            crate::refs::float::bf16_to_f32(u16::from_le_bytes([raw[o], raw[o + 1]])) as f64
+        }
+        _ => 0.0,
+    }
+}
+
+/// Comparație elementwise -> bool (1 octet, 0/1), cu broadcast. Intrările pot fi
+/// întregi (comparație cu/fără semn) sau float (comparație pe VALOARE, cu
+/// semantica ONNX/IEEE: orice NaN => rezultat false; −0 == +0).
+/// Ops: Equal, Greater, Less, GreaterOrEqual, LessOrEqual.
+pub fn compare(
+    op: &str,
+    out_dtype: DType,
+    out_shape: &[usize],
+    inputs: &[RefInput],
+) -> Result<RefOutput> {
+    if inputs.len() != 2 {
+        return Err(Error::Unsupported(format!(
+            "{op}: aștept 2 intrări, am {}",
+            inputs.len()
+        )));
+    }
+    if out_dtype != DType::Bool {
+        return Err(Error::Unsupported(format!(
+            "ref compare {op}: ieșire bool cerută, am {}",
+            out_dtype.name()
+        )));
+    }
+    let a = &inputs[0];
+    let b = &inputs[1];
+    if a.dtype != b.dtype {
+        return Err(Error::Unsupported(format!(
+            "{op}: intrări de tipuri diferite {} vs {}",
+            a.dtype.name(),
+            b.dtype.name()
+        )));
+    }
+    let bshape = shapes::broadcast(a.shape, b.shape)
+        .ok_or_else(|| Error::Unsupported(format!("{op}: broadcast imposibil")))?;
+    if bshape != out_shape {
+        return Err(Error::Shape {
+            op: op.into(),
+            node: "<ref>".into(),
+            msg: format!("broadcast {bshape:?} ≠ ieșire {out_shape:?}"),
+        });
+    }
+    let is_float = a.dtype.is_float();
+    let numel: usize = out_shape.iter().product::<usize>().max(1);
+    let mut out = Vec::with_capacity(numel);
+    for k in 0..numel {
+        let ia = broadcast_src_index(out_shape, a.shape, k);
+        let ib = broadcast_src_index(out_shape, b.shape, k);
+        let (eq, lt, gt) = if is_float {
+            let va = read_float(a.raw, a.dtype, ia);
+            let vb = read_float(b.raw, b.dtype, ib);
+            // NaN => toate false (eq/lt/gt rămân false). Rust == / < / > fac deja
+            // asta pentru NaN, iar -0.0 == 0.0 e true.
+            (va == vb, va < vb, va > vb)
+        } else {
+            let va = read_elem(a.raw, a.dtype, ia);
+            let vb = read_elem(b.raw, b.dtype, ib);
+            (va == vb, va < vb, va > vb)
+        };
+        let r = match op {
+            "Equal" => eq,
+            "Greater" => gt,
+            "Less" => lt,
+            "GreaterOrEqual" => gt || eq,
+            "LessOrEqual" => lt || eq,
+            _ => return Err(Error::Unsupported(format!("int::compare op {op}"))),
+        };
+        out.push(if r { 1u8 } else { 0u8 });
+    }
+    Ok(RefOutput {
+        dtype: out_dtype,
+        shape: out_shape.to_vec(),
+        raw: out,
+    })
+}
+
+/// Logic/bitwise binar elementwise cu broadcast. `And`/`Or`/`Xor` operează pe
+/// bool (0/1) și `BitwiseAnd`/`BitwiseOr`/`BitwiseXor` pe întregi, dar amândouă
+/// se reduc la operația pe biți aplicată pe octeții fiecărui element (bool
+/// stocat 0/1 => rezultat 0/1).
+pub fn logic_bitwise(
+    op: &str,
+    out_dtype: DType,
+    out_shape: &[usize],
+    inputs: &[RefInput],
+) -> Result<RefOutput> {
+    if inputs.len() != 2 {
+        return Err(Error::Unsupported(format!(
+            "{op}: aștept 2 intrări, am {}",
+            inputs.len()
+        )));
+    }
+    if !out_dtype.is_int() {
+        return Err(Error::Unsupported(format!(
+            "ref {op} pe dtype non-întreg {}",
+            out_dtype.name()
+        )));
+    }
+    let a = &inputs[0];
+    let b = &inputs[1];
+    let bshape = shapes::broadcast(a.shape, b.shape)
+        .ok_or_else(|| Error::Unsupported(format!("{op}: broadcast imposibil")))?;
+    if bshape != out_shape {
+        return Err(Error::Shape {
+            op: op.into(),
+            node: "<ref>".into(),
+            msg: format!("broadcast {bshape:?} ≠ ieșire {out_shape:?}"),
+        });
+    }
+    let numel: usize = out_shape.iter().product::<usize>().max(1);
+    let mut out = Vec::with_capacity(numel * out_dtype.bytes());
+    for k in 0..numel {
+        let ia = broadcast_src_index(out_shape, a.shape, k);
+        let ib = broadcast_src_index(out_shape, b.shape, k);
+        // Interpretăm biții bruți fără semn (operația e pe biți).
+        let va = read_bits(a.raw, a.dtype, ia);
+        let vb = read_bits(b.raw, b.dtype, ib);
+        let r = match op {
+            "And" | "BitwiseAnd" => va & vb,
+            "Or" | "BitwiseOr" => va | vb,
+            "Xor" | "BitwiseXor" => va ^ vb,
+            _ => return Err(Error::Unsupported(format!("int::logic_bitwise op {op}"))),
+        };
+        write_bits(&mut out, out_dtype, r);
+    }
+    Ok(RefOutput {
+        dtype: out_dtype,
+        shape: out_shape.to_vec(),
+        raw: out,
+    })
+}
+
+/// Logic/bitwise unar. `Not` (bool): out = (in == 0) ? 1 : 0.
+/// `BitwiseNot` (întreg): out = ~in pe lățimea dtype-ului.
+pub fn logic_bitwise_unary(
+    op: &str,
+    out_dtype: DType,
+    out_shape: &[usize],
+    inputs: &[RefInput],
+) -> Result<RefOutput> {
+    if inputs.len() != 1 {
+        return Err(Error::Unsupported(format!(
+            "{op}: aștept 1 intrare, am {}",
+            inputs.len()
+        )));
+    }
+    if !out_dtype.is_int() {
+        return Err(Error::Unsupported(format!(
+            "ref {op} pe dtype non-întreg {}",
+            out_dtype.name()
+        )));
+    }
+    let a = &inputs[0];
+    if a.shape != out_shape {
+        return Err(Error::Shape {
+            op: op.into(),
+            node: "<ref>".into(),
+            msg: format!("unar: intrare {:?} ≠ ieșire {out_shape:?}", a.shape),
+        });
+    }
+    let numel: usize = out_shape.iter().product::<usize>().max(1);
+    let mut out = Vec::with_capacity(numel * out_dtype.bytes());
+    for k in 0..numel {
+        let v = read_bits(a.raw, a.dtype, k);
+        let r = match op {
+            "Not" => {
+                if v == 0 {
+                    1u128
+                } else {
+                    0u128
+                }
+            }
+            "BitwiseNot" => !v,
+            _ => {
+                return Err(Error::Unsupported(format!(
+                    "int::logic_bitwise_unary op {op}"
+                )))
+            }
+        };
+        write_bits(&mut out, out_dtype, r);
+    }
+    Ok(RefOutput {
+        dtype: out_dtype,
+        shape: out_shape.to_vec(),
+        raw: out,
+    })
+}
+
+/// Citește biții bruți ai unui element ca u128 (fără sign-extend; operații pe biți).
+fn read_bits(raw: &[u8], dtype: DType, idx: usize) -> u128 {
+    let bpe = dtype.bytes();
+    let off = idx * bpe;
+    let mut val: u128 = 0;
+    for i in 0..bpe {
+        val |= u128::from(raw[off + i]) << (8 * i);
+    }
+    val
+}
+
+/// Scrie biții de jos ai unei valori la lățimea dtype-ului în octeți LE.
+fn write_bits(out: &mut Vec<u8>, dtype: DType, value: u128) {
+    let bpe = dtype.bytes();
+    let bytes = (value as u64).to_le_bytes();
+    out.extend_from_slice(&bytes[..bpe]);
+}
+
 /// `Cast` între întregi (plan §5): păstrează biții de jos. read_elem
 /// sign-extinde după dtype-ul sursei, write_elem taie la lățimea ieșirii.
 pub fn cast(out_dtype: DType, out_shape: &[usize], inputs: &[RefInput]) -> Result<RefOutput> {
@@ -313,7 +550,6 @@ mod tests {
 
     #[test]
     fn add_broadcast() {
-        // [1,3] + [1,1] (scalar-ish bias)
         let a = bytes_i32(&[10, 20, 30]);
         let b = bytes_i32(&[5]);
         let out = binary(
@@ -335,5 +571,150 @@ mod tests {
         )
         .unwrap();
         assert_eq!(as_i32(&out.raw), vec![15, 25, 35]);
+    }
+
+    fn bytes_f32(vals: &[f32]) -> Vec<u8> {
+        vals.iter().flat_map(|x| x.to_le_bytes()).collect()
+    }
+
+    fn ri<'a>(dtype: DType, shape: &'a [usize], raw: &'a [u8]) -> RefInput<'a> {
+        RefInput { dtype, shape, raw }
+    }
+
+    #[test]
+    fn compare_float_nan_and_signed_zero() {
+        let nan = f32::NAN;
+        let a = bytes_f32(&[1.0, nan, 2.0, 0.0, -0.0]);
+        let b = bytes_f32(&[1.0, 1.0, nan, -0.0, 0.0]);
+        let shape = vec![5];
+        let eq = compare(
+            "Equal",
+            DType::Bool,
+            &shape,
+            &[ri(DType::F32, &shape, &a), ri(DType::F32, &shape, &b)],
+        )
+        .unwrap();
+        // 1==1 true; NaN==1 false; 2==NaN false; 0==-0 true; -0==0 true.
+        assert_eq!(eq.raw, vec![1, 0, 0, 1, 1]);
+        let gt = compare(
+            "Greater",
+            DType::Bool,
+            &shape,
+            &[ri(DType::F32, &shape, &a), ri(DType::F32, &shape, &b)],
+        )
+        .unwrap();
+        // Nicio pereche nu e greater (2>NaN false).
+        assert_eq!(gt.raw, vec![0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn compare_int_signed() {
+        let a = bytes_i32(&[-1, 5, 3]);
+        let b = bytes_i32(&[0, 5, 2]);
+        let shape = vec![3];
+        let ge = compare(
+            "GreaterOrEqual",
+            DType::Bool,
+            &shape,
+            &[ri(DType::I32, &shape, &a), ri(DType::I32, &shape, &b)],
+        )
+        .unwrap();
+        // -1>=0 false; 5>=5 true; 3>=2 true.
+        assert_eq!(ge.raw, vec![0, 1, 1]);
+        let lt = compare(
+            "Less",
+            DType::Bool,
+            &shape,
+            &[ri(DType::I32, &shape, &a), ri(DType::I32, &shape, &b)],
+        )
+        .unwrap();
+        assert_eq!(lt.raw, vec![1, 0, 0]);
+    }
+
+    #[test]
+    fn logic_and_or_xor_bool() {
+        let a = vec![0u8, 0, 1, 1];
+        let b = vec![0u8, 1, 0, 1];
+        let shape = vec![4];
+        assert_eq!(
+            logic_bitwise(
+                "And",
+                DType::Bool,
+                &shape,
+                &[ri(DType::Bool, &shape, &a), ri(DType::Bool, &shape, &b)]
+            )
+            .unwrap()
+            .raw,
+            vec![0, 0, 0, 1]
+        );
+        assert_eq!(
+            logic_bitwise(
+                "Or",
+                DType::Bool,
+                &shape,
+                &[ri(DType::Bool, &shape, &a), ri(DType::Bool, &shape, &b)]
+            )
+            .unwrap()
+            .raw,
+            vec![0, 1, 1, 1]
+        );
+        assert_eq!(
+            logic_bitwise(
+                "Xor",
+                DType::Bool,
+                &shape,
+                &[ri(DType::Bool, &shape, &a), ri(DType::Bool, &shape, &b)]
+            )
+            .unwrap()
+            .raw,
+            vec![0, 1, 1, 0]
+        );
+    }
+
+    #[test]
+    fn not_and_bitwisenot() {
+        let a = vec![0u8, 1, 1, 0];
+        let shape = vec![4];
+        let n = logic_bitwise_unary("Not", DType::Bool, &shape, &[ri(DType::Bool, &shape, &a)])
+            .unwrap();
+        assert_eq!(n.raw, vec![1, 0, 0, 1]);
+
+        let ai = bytes_i32(&[0xF0, 0x0F, -1]);
+        let bn = logic_bitwise_unary("BitwiseNot", DType::I32, &[3], &[ri(DType::I32, &[3], &ai)])
+            .unwrap();
+        assert_eq!(as_i32(&bn.raw), vec![!0xF0i32, !0x0Fi32, 0]);
+    }
+
+    #[test]
+    fn bitwise_and_or_xor_i32() {
+        let a = bytes_i32(&[0xF0, 0x0F, 0x55]);
+        let b = bytes_i32(&[0x0F, 0xFF, 0xAA]);
+        let shape = vec![3];
+        assert_eq!(
+            as_i32(
+                &logic_bitwise(
+                    "BitwiseAnd",
+                    DType::I32,
+                    &shape,
+                    &[ri(DType::I32, &shape, &a), ri(DType::I32, &shape, &b)]
+                )
+                .unwrap()
+                .raw
+            ),
+            vec![0x00, 0x0F, 0x00]
+        );
+        assert_eq!(
+            as_i32(
+                &logic_bitwise(
+                    "BitwiseXor",
+                    DType::I32,
+                    &shape,
+                    &[ri(DType::I32, &shape, &a), ri(DType::I32, &shape, &b)]
+                )
+                .unwrap()
+                .raw
+            ),
+            vec![0xFF, 0xF0, 0xFF]
+        );
     }
 }

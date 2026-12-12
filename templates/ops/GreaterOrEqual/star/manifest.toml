@@ -1,0 +1,11 @@
+op      = "GreaterOrEqual"
+sig     = "*"
+module  = "o2v_cmp"
+deps    = ["lib/o2v_cmp.v"]
+inputs  = 2
+outputs = 1
+params  = ["WI", "SGN", "OP", "IS_FLOAT", "EXP", "MAN", "NUMEL", "D0", "D1", "D2", "D3", "A0", "A1", "A2", "A3", "B0", "B1", "B2", "B3", "AW_IN0", "AW_IN1", "AW_OUT"]
+class   = "E"
+opset   = [12, 21]
+special = false
+status  = "ready"

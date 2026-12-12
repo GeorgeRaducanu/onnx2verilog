@@ -13,6 +13,7 @@ Starea template-urilor și a milestone-urilor. `ready` / `stub` / cunoscut-defec
 | M4 (cuantizare: MatMulInteger/QuantizeLinear/DequantizeLinear/QLinearMatMul) | ready — GATE m4 PASS |
 | M5 (infrastructură de acoperire) | ready — GATE m5 PASS (M5c blocat pe M7, vezi mai jos) |
 | M6 (mișcare de date) | ready — GATE m6 PASS (nucleu; backlog TopK + ops exotice, vezi mai jos) |
+| M7 (elementwise complet) | ready — GATE m7 PASS (clasa E: Div, comparații, logic, bitwise; transcendentele = stub → M7b, vezi mai jos) |
 
 ## Template-uri
 
@@ -117,6 +118,50 @@ M6b, cu fixturi, când sunt verzi):
   **EyeLike**, **CumSum**, **ReverseSequence**, **DepthToSpace/SpaceToDepth**.
 - **Variadic Concat N>2** — `o2v_concat2` acoperă binar; N>2 se descompune sau
   cere un template variadic (contractul `inputs="variadic"` există din M5e).
+
+## M7 — elementwise complet (plan v5)
+
+| Familie | Operatori | Modul | Stare |
+|---|---|---|---|
+| Div float | Div (f32/f64/f16/bf16) | o2v_fp_binary (OP=5, nucleu o2v_fp_div) | ready — clasa E |
+| Comparații → bool | Equal, Greater, Less, GreaterOrEqual, LessOrEqual | o2v_cmp | ready — clasa E |
+| Logic bool | And, Or, Xor, Not | o2v_bitwise / o2v_bitwise_unary | ready — clasa E |
+| Bitwise int | BitwiseAnd, BitwiseOr, BitwiseXor, BitwiseNot | o2v_bitwise / o2v_bitwise_unary | ready — clasa E |
+
+Fixturi în poartă: `m7_logic_cmp` (Greater/And/Not/Equal/BitwiseXor/BitwiseNot),
+`m7_pow_div` (Div f32). Ambele PASS, exact față de oracol.
+
+**Toate modelele au acum `golden_args` în constructor** (`make_models._finish`),
+nu în fișiere sidecar gitignorate — reproductibil în poartă/CI. Fix colateral:
+`m2_cast_f32` (`--frange 1e6`), `m2_gemm_variants` (`--kinds random,special
+--frange 10`), `m4_qdq_chain` (`--frange 6`) nu mai depind de sidecaruri
+pierdute la un checkout curat.
+
+### M7b — transcendentele (stub, nu blochează milestone-ul; rule 3)
+
+`Exp`, `Sigmoid`, `Tanh` au **ref Rust** (`src/refs/transcendental.rs`, algoritm
+documentat: reducere de interval + Horner grad 6, validat ≤ 1e-5 rel față de
+libm), **RTL** (`templates/lib/o2v_exp.v`, `o2v_fp_activation.v`, compun nucleele
+IEEE o2v_fp_add/mul/div + conversii) și **manifeste** (`Exp/Sigmoid/Tanh`
+f32), dar marcate **`status = "stub"`**: RTL-ul NU e încă bit-exact cu ref-ul
+(238/1200 nepotriviri la o rulare de probă — divergență sistematică, probabil în
+reducerea de interval `round(x/ln2)` între `o2v_fp_to_int_rne` și ref, sau în
+construcția `2^k`). Compilatorul refuză curat `stub` (eroare `MissingTemplate`),
+nu emite RTL greșit. M7b: harness de fuzz dedicat (izolare `o2v_exp`, comparație
+op-cu-op a intermediarelor) până la bit-exact, apoi `ready` + fixtura
+`m7_activations_f32` (deja scrisă, Exp/Sigmoid/Tanh) intră în poartă.
+
+**Alți transcendenți din planul M7 (neîncepuți, M7b):** `Log`, `Sin`/`Cos`/`Tan`,
+`Erf`, `Gelu`, `Mish`, `Pow`, `Sqrt`, `Reciprocal`, `Softplus`, și restul
+activărilor (Elu/Selu/Celu/LeakyRelu/PRelu/HardSigmoid/HardSwish/Clip/Sign/
+Floor/Ceil/Round/IsNaN/IsInf), binarele `Mod`/`BitShift`, variadicii
+`Sum`/`Mean`/`Max`/`Min`.
+
+**Notă Verilog-2001 (steering):** funcțiile de sistem `$exp`/`$ln`/`$pow`/`$sqrt`
+există în Verilog-2001 dar operează pe `real` (double, nesintetizabil) și sunt
+interzise în RTL de regula §11 („`real` doar în testbench"). De aceea
+transcendentele folosesc nuclee polinomiale pe vectori de biți, nu funcții
+built-in.
 
 ## Cunoscut-defect / dezactivat
 

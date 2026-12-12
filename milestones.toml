@@ -41,3 +41,12 @@ models    = ["m6_transpose", "m6_pad_slice", "m6_tile_expand", "m6_where_mask", 
 ops       = ["Transpose", "Slice", "Pad", "Tile", "Expand", "Concat", "Split", "Where", "Gather", "ArgMax", "ArgMin"]
 sim       = "iverilog"
 max_cases = 40
+
+# M7: elementwise complet, clasa E (Div float; comparații; logic; bitwise).
+# Transcendentele (Exp/Sigmoid/Tanh/Erf/Gelu/Pow) rămân `stub` → M7b (vezi
+# docs/STATUS.md): RTL încă ne-bit-exact cu ref-ul, nucleul exp cere debug.
+[m7]
+models    = ["m7_logic_cmp", "m7_pow_div"]
+ops       = ["Div", "Equal", "Greater", "Less", "GreaterOrEqual", "LessOrEqual", "And", "Or", "Xor", "Not", "BitwiseAnd", "BitwiseOr", "BitwiseXor", "BitwiseNot"]
+sim       = "iverilog"
+max_cases = 40

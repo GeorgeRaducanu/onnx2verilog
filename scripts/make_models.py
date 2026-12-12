@@ -37,8 +37,6 @@ def _finish(graph, name, golden_args=None):
     if golden_args:
         with open(ga_path, "w") as f:
             f.write(golden_args + "\n")
-    elif os.path.exists(ga_path):
-        os.remove(ga_path)
     print(f"make_models: {path}")
     return path
 
@@ -297,7 +295,7 @@ def m2_gemm_variants():
         helper.make_node("Gemm", ["X", "W2"], ["Z"], name="gemm1"),
     ]
     graph = helper.make_graph(nodes, "m2_gemm_variants", [x], [y, z], initializer=inits)
-    return _finish(graph, "m2_gemm_variants")
+    return _finish(graph, "m2_gemm_variants", golden_args="--kinds random,special --frange 10")
 
 
 def m2_cast_f32():
@@ -312,7 +310,7 @@ def m2_cast_f32():
         helper.make_node("Cast", ["X"], ["I64"], name="c2", to=TensorProto.INT64),
     ]
     graph = helper.make_graph(nodes, "m2_cast_f32", [x], [i32, back, i64])
-    return _finish(graph, "m2_cast_f32")
+    return _finish(graph, "m2_cast_f32", golden_args="--kinds random --frange 1e6")
 
 
 def _mlp(name, onnx_dtype, np_build):
@@ -442,7 +440,8 @@ def m4_qdq_chain():
         helper.make_node("DequantizeLinear", ["Q", "sc", "zp"], ["Y"], name="dq0"),
     ]
     graph = helper.make_graph(nodes, "m4_qdq_chain", [x], [q, y], initializer=inits)
-    return _finish(graph, "m4_qdq_chain")
+    # scale=0.05, zp=128 => x reprezentabil u8 în ~[-6.4, 6.35]; mărginim intrarea.
+    return _finish(graph, "m4_qdq_chain", golden_args="--kinds random --frange 6")
 
 
 def m4_qlinear_mlp():
@@ -635,6 +634,73 @@ def m6_argmax():
     return _finish(graph, "m6_argmax")
 
 
+def m7_logic_cmp():
+    """M7 — comparații + logic + bitwise într-un singur graf (clasa E).
+
+    Exersează:
+      - Greater(X, Y) f32 -> bool          (comparație pe valoare float)
+      - And(G, M)   bool -> bool            (logic cu intrare bool)
+      - Not(A)      bool -> bool            (logic unar)
+      - Equal(Ai, Bi) i32 -> bool           (comparație întreagă)
+      - BitwiseXor(Ai, Bi) i32 -> i32       (bitwise binar)
+      - BitwiseNot(Ai)     i32 -> i32       (bitwise unar)
+    Shape-uri mici [2,3]. --imax limitează întregii la [0,8) ca Equal să mai
+    nimerească egalități; --frange ține float-urile mărginite.
+    """
+    x = helper.make_tensor_value_info("X", TensorProto.FLOAT, [2, 3])
+    y = helper.make_tensor_value_info("Y", TensorProto.FLOAT, [2, 3])
+    m = helper.make_tensor_value_info("M", TensorProto.BOOL, [2, 3])
+    ai = helper.make_tensor_value_info("Ai", TensorProto.INT32, [2, 3])
+    bi = helper.make_tensor_value_info("Bi", TensorProto.INT32, [2, 3])
+    a_out = helper.make_tensor_value_info("A", TensorProto.BOOL, [2, 3])
+    n_out = helper.make_tensor_value_info("N", TensorProto.BOOL, [2, 3])
+    e_out = helper.make_tensor_value_info("E", TensorProto.BOOL, [2, 3])
+    xr_out = helper.make_tensor_value_info("Xr", TensorProto.INT32, [2, 3])
+    bn_out = helper.make_tensor_value_info("Bn", TensorProto.INT32, [2, 3])
+    nodes = [
+        helper.make_node("Greater", ["X", "Y"], ["G"], name="gt0"),
+        helper.make_node("And", ["G", "M"], ["A"], name="and0"),
+        helper.make_node("Not", ["A"], ["N"], name="not0"),
+        helper.make_node("Equal", ["Ai", "Bi"], ["E"], name="eq0"),
+        helper.make_node("BitwiseXor", ["Ai", "Bi"], ["Xr"], name="bxor0"),
+        helper.make_node("BitwiseNot", ["Ai"], ["Bn"], name="bnot0"),
+    ]
+    graph = helper.make_graph(
+        nodes,
+        "m7_logic_cmp",
+        [x, y, m, ai, bi],
+        [a_out, n_out, e_out, xr_out, bn_out],
+    )
+    return _finish(graph, "m7_logic_cmp", golden_args="--imax 8 --frange 4")
+
+
+def m7_activations_f32():
+    """Activări transcendente f32 (M7, clasa T): Exp, Sigmoid, Tanh pe aceeași
+    intrare, ieșiri separate. ref==RTL bit-exact; ref vs ORT în toleranță."""
+    x = helper.make_tensor_value_info("X", TensorProto.FLOAT, [2, 4])
+    ye = helper.make_tensor_value_info("Ye", TensorProto.FLOAT, [2, 4])
+    ys = helper.make_tensor_value_info("Ys", TensorProto.FLOAT, [2, 4])
+    yt = helper.make_tensor_value_info("Yt", TensorProto.FLOAT, [2, 4])
+    nodes = [
+        helper.make_node("Exp", ["X"], ["Ye"], name="exp0"),
+        helper.make_node("Sigmoid", ["X"], ["Ys"], name="sig0"),
+        helper.make_node("Tanh", ["X"], ["Yt"], name="tanh0"),
+    ]
+    graph = helper.make_graph(nodes, "m7_activations_f32", [x], [ye, ys, yt])
+    # Domeniu mărginit: exp overflow peste ~88; clasa T în toleranță.
+    return _finish(graph, "m7_activations_f32", golden_args="--kinds random --frange 10")
+
+
+def m7_pow_div():
+    """Div f32 (M7 clasa E). (Pow rămâne în backlog M7b — transcendent.)"""
+    x = helper.make_tensor_value_info("X", TensorProto.FLOAT, [2, 3])
+    y = helper.make_tensor_value_info("Yd", TensorProto.FLOAT, [2, 3])
+    o = helper.make_tensor_value_info("O", TensorProto.FLOAT, [2, 3])
+    node = helper.make_node("Div", ["X", "Yd"], ["O"], name="div0")
+    graph = helper.make_graph([node], "m7_pow_div", [x, y], [o])
+    return _finish(graph, "m7_pow_div", golden_args="--kinds random --frange 100")
+
+
 MODELS = {
     "m0_add_relu": m0_add_relu,
     "m1_mlp_i32": m1_mlp_i32,
@@ -665,6 +731,9 @@ MODELS = {
     "m6_shuffle": m6_shuffle,
     "m6_embedding": m6_embedding,
     "m6_argmax": m6_argmax,
+    "m7_logic_cmp": m7_logic_cmp,
+    "m7_activations_f32": m7_activations_f32,
+    "m7_pow_div": m7_pow_div,
 }
 for _dt in ["f32", "f64", "f16", "bf16", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "bool"]:
     MODELS[f"m1_identity_{_dt}"] = _make_identity(_dt)

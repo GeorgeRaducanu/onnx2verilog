@@ -7,6 +7,7 @@
 pub mod float;
 pub mod int;
 pub mod quant;
+pub mod transcendental;
 
 use crate::dtype::DType;
 use crate::error::{Error, Result};
@@ -93,6 +94,56 @@ pub fn eval_node_multi(
         _ => eval_single(op, out_dtype, out_shape, inputs, attrs)?,
     };
     Ok(vec![single])
+}
+
+/// Operatori transcendenți unari (M7, clasa T): Exp/Sigmoid/Tanh în f32 nativ,
+/// f16/bf16 prin round-once(f32). f64 nesuportat încă (necesită nucleu f64).
+fn transcendental_unary(
+    op: &str,
+    out_dtype: DType,
+    out_shape: &[usize],
+    inputs: &[RefInput],
+) -> Result<RefOutput> {
+    if inputs.len() != 1 {
+        return Err(Error::Unsupported(format!(
+            "{op}: aștept 1 intrare, am {}",
+            inputs.len()
+        )));
+    }
+    let a = &inputs[0];
+    let f = |x: f32| -> f32 {
+        match op {
+            "Exp" => transcendental::exp_f32(x),
+            "Sigmoid" => transcendental::sigmoid_f32(x),
+            "Tanh" => transcendental::tanh_f32(x),
+            _ => f32::NAN,
+        }
+    };
+    let numel: usize = out_shape.iter().product::<usize>().max(1);
+    let mut out = Vec::with_capacity(numel * out_dtype.bytes());
+    for k in 0..numel {
+        match out_dtype {
+            DType::F32 => {
+                let x = float::read_f32(a.raw, k);
+                float::write_f32(&mut out, f(x));
+            }
+            DType::F16 | DType::Bf16 => {
+                let x = float::read_fp(a.raw, k, a.dtype) as f32;
+                float::write_fp_f32(&mut out, f(x), out_dtype);
+            }
+            _ => {
+                return Err(Error::Unsupported(format!(
+                    "{op}: dtype {} nesuportat (f32/f16/bf16 în M7)",
+                    out_dtype.name()
+                )))
+            }
+        }
+    }
+    Ok(RefOutput {
+        dtype: out_dtype,
+        shape: out_shape.to_vec(),
+        raw: out,
+    })
 }
 
 /// Operatori index-map statici (M6): scrie `out[k] = in[map[k]]` (sau constanta
@@ -433,12 +484,29 @@ fn eval_single(
     let float_family = out_dtype.is_float()
         || (op == "Cast" && inputs.first().map(|i| i.dtype.is_float()).unwrap_or(false));
 
+    // Comparații (ieșire bool, intrări int SAU float) și logic/bitwise: le
+    // tratăm înaintea împărțirii float/int, fiindcă familia intrărilor nu se
+    // deduce din dtype-ul de ieșire (bool/întreg).
+    match op {
+        "Equal" | "Greater" | "Less" | "GreaterOrEqual" | "LessOrEqual" => {
+            return int::compare(op, out_dtype, out_shape, inputs);
+        }
+        "And" | "Or" | "Xor" | "BitwiseAnd" | "BitwiseOr" | "BitwiseXor" => {
+            return int::logic_bitwise(op, out_dtype, out_shape, inputs);
+        }
+        "Not" | "BitwiseNot" => {
+            return int::logic_bitwise_unary(op, out_dtype, out_shape, inputs);
+        }
+        _ => {}
+    }
+
     if float_family {
         return match op {
             "Add" | "Sub" | "Mul" | "Max" | "Min" | "Div" => {
                 float::binary(op, out_dtype, out_shape, inputs)
             }
             "Relu" | "Neg" | "Abs" => float::unary(op, out_dtype, out_shape, inputs),
+            "Exp" | "Sigmoid" | "Tanh" => transcendental_unary(op, out_dtype, out_shape, inputs),
             "MatMul" => float::matmul(out_dtype, out_shape, inputs),
             "Gemm" => {
                 let alpha = attr_f32(attrs, "alpha", 1.0);

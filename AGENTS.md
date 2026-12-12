@@ -3,10 +3,11 @@
 Transcriere fidelă op-cu-op ONNX → Verilog-2001. Vezi `docs/SPEC.md`.
 
 ## Stare și plan
-- Implementat: M0–M6 (tag-uri `m0`..`m6` pe `master`). Vezi `docs/STATUS.md`.
-- Planul pentru M7+ (elementwise/transcendente, reduceri, CNN, transformere, ...):
-  `docs/PLAN_V5.md`. M6 are un backlog documentat (TopK, ops exotice) în STATUS.md.
-  Următorul val independent: M7 (elementwise + transcendente) sau M6b (restul M6).
+- Implementat: M0–M7 (tag-uri `m0`..`m7` pe `master`). Vezi `docs/STATUS.md`.
+  M7 = clasa E (Div/comparații/logic/bitwise); transcendentele (Exp/Sigmoid/
+  Tanh/...) sunt `stub` → M7b (RTL ne-bit-exact încă; vezi STATUS §M7b).
+- Planul pentru M8+ (reduceri/normalizări/Softmax, CNN, transformere, ...):
+  `docs/PLAN_V5.md`. Backlog-uri documentate per milestone în STATUS.md.
 - Contractul template-urilor: `docs/TEMPLATE_CONTRACT.md`.
 
 ## Comenzi
