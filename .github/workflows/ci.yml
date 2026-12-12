@@ -48,7 +48,10 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3"
+          # Pin a concrete version: the deps in scripts/requirements.txt
+          # (onnxruntime 1.32.0 etc.) have wheels for cp311-cp314 only, not
+          # the latest 3.15 that "3" would resolve to. 3.13 is covered.
+          python-version: "3.13"
 
       - name: Create venv and install Python deps
         # The repo expects the virtualenv at .venv (see scripts/doctor.sh, scripts/gate.sh).
