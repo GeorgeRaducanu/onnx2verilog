@@ -148,6 +148,10 @@ pub fn softplus_f32(_x: f32) -> f32 {
 /// `gelu(x)` aproximarea `tanh` (ONNX `approximate="tanh"`), f32:
 ///   0.5·x·(1 + tanh( √(2/π)·(x + 0.044715·x³) )).
 /// Ordinea operațiilor fixată pentru RTL. Constante ca biți f32 EXACȚI.
+/// NOTĂ: această funcție implementează DOAR modul `tanh`. Modul `none` (erf,
+/// implicit în ONNX) e respins de `params::fp_activation` ÎNAINTE de emitere,
+/// deci ref-ul nu e apelat niciodată pe un Gelu mod `none` (invariant păzit la
+/// compilare). Gelu mod `none` cu erf se poate adăuga acum că `erf` există.
 pub fn gelu_f32(x: f32) -> f32 {
     if x.is_nan() {
         return f32::from_bits(0x7FC0_0000);
@@ -272,23 +276,47 @@ pub fn erf_f32(x: f32) -> f32 {
 }
 
 /// Reducere comună pentru sin/cos: `x = k·(π/2) + r`, `r ∈ [-π/4,π/4]`. Întoarce
-/// `(k mod 4, r)`. π/2 ca biți f32 exacți.
+/// `(k mod 4, r)`. Pentru bit-exactitate cu RTL (`o2v_sincos`): `k` se obține prin
+/// `k = RNE(x · (2/π))` (NU `x/HALF_PI` cu round-away) — aceeași operație f32 și
+/// aceeași rotunjire ca hardware-ul. π/2 și 2/π ca biți f32 exacți.
 fn trig_reduce(x: f32) -> (i32, f32) {
     const HALF_PI: f32 = f32::from_bits(0x3FC9_0FDB); // π/2
-    let k = (x / HALF_PI).round() as i32;
+    const INV_HALF_PI: f32 = f32::from_bits(0x3F22_F983); // 2/π ≈ 0.63661975
+    let k = rne_f32_to_i32(x * INV_HALF_PI);
     let r = x - (k as f32) * HALF_PI;
     (k & 3, r)
 }
 
-/// Polinoamele sin/cos pe `r ∈ [-π/4,π/4]` (Taylor f32).
+/// Polinoamele sin/cos pe `r ∈ [-π/4,π/4]` (Taylor f32). Scrise pas-cu-pas în
+/// ORDINEA și ASOCIEREA exacte din RTL (`o2v_sincos`), cu constante ca biți f32.
 fn sin_poly(r: f32) -> f32 {
     let r2 = r * r;
-    // r·(1 − r²/6 + r⁴/120 − r⁶/5040), Horner pe r².
-    r * (1.0f32 - r2 * (1.0 / 6.0 - r2 * (1.0 / 120.0 - r2 * (1.0 / 5040.0))))
+    const S3: f32 = f32::from_bits(0x3E2A_AAAB); // 1/6
+    const S5: f32 = f32::from_bits(0x3C08_8889); // 1/120
+    const S7: f32 = f32::from_bits(0x3950_0D01); // 1/5040
+                                                 // sa=r2·S7; sb=S5−sa; sc=r2·sb; sd=S3−sc; se=r2·sd; sf=1−se; sp=r·sf.
+    let sa = r2 * S7;
+    let sb = S5 - sa;
+    let sc = r2 * sb;
+    let sd = S3 - sc;
+    let se = r2 * sd;
+    let sf = 1.0f32 - se;
+    r * sf
 }
 fn cos_poly(r: f32) -> f32 {
     let r2 = r * r;
-    1.0f32 - r2 * (1.0 / 2.0 - r2 * (1.0 / 24.0 - r2 * (1.0 / 720.0 - r2 * (1.0 / 40320.0))))
+    const K2: f32 = f32::from_bits(0x3F00_0000); // 1/2
+    const K4: f32 = f32::from_bits(0x3D2A_AAAB); // 1/24
+    const K6: f32 = f32::from_bits(0x3AB6_0B61); // 1/720
+    const K8: f32 = f32::from_bits(0x37D0_0D01); // 1/40320
+    let ca = r2 * K8;
+    let cb = K6 - ca;
+    let cc = r2 * cb;
+    let cd = K4 - cc;
+    let ce = r2 * cd;
+    let cf = K2 - ce;
+    let cg = r2 * cf;
+    1.0f32 - cg
 }
 
 /// `sin(x)`, f32, cu reducere de interval la π/2. Clasa T.

@@ -2,10 +2,9 @@
 // Verilog-2001, combinațional. Abramowitz-Stegun 7.1.26: cu ax=|x|,
 //   t = 1/(1 + P·ax);  poly = ((((A5·t+A4)·t+A3)·t+A2)·t+A1)·t ... Horner;
 //   y = 1 - (poly·t)·exp(-ax²);  erf = sign(x)·y.
-// Constante f32: P=0.3275911=0x3EA7BB45, A1=0.254829592=0x3E825CB5,
-//   A2=-0.284496736=0xBE91A98E, A3=1.421413741=0x3FB5F0C9,
-//   A4=-1.453152027=0xBFBA00FD, A5=1.061405429=0x3F87DC1A, ONE=0x3F800000.
-// Reutilizează o2v_exp pentru exp(-ax²). NaN->NaN.
+// Constante f32 (biți): P=0.3275911=0x3EA7BA05, A1=0.254829592=0x3E827906,
+//   A2=-0.284496736=0xBE91A98E, A3=1.421413741=0x3FB5F0E3,
+//   A4=-1.453152027=0xBFBA00E3, A5=1.061405429=0x3F87DC22, ONE=0x3F800000.
 
 module o2v_erf #(
     parameter EXP = 8,
@@ -59,7 +58,10 @@ module o2v_erf #(
     wire [31:0] y1;
     o2v_fp_add #(.EXP(8),.MAN(23)) u_y (.a(ONE),.b({~prod[31],prod[30:0]}),.y(y1));
 
-    // erf = sign(x)·y1.
-    wire [31:0] y_signed = {xs, y1[30:0]};
+    // erf = sign(x)·y1. Semnul vine din x, dar -0.0 NU e negativ (ref: sign=+1
+    // pentru -0.0, fiindcă -0.0 < 0.0 e fals). Deci folosim semnul doar dacă x≠0.
+    wire x_is_zero = (x[30:0] == 31'd0);
+    wire sgn = xs && !x_is_zero;
+    wire [31:0] y_signed = {sgn, y1[30:0]};
     assign y = x_nan ? 32'h7FC00000 : y_signed;
 endmodule

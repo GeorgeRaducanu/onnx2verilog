@@ -66,8 +66,11 @@ module o2v_fp_activation #(
     o2v_fp_div #(.EXP(8), .MAN(23)) u_t_div (.a(t_num), .b(t_den), .y(t_div));
 
     // Saturare tanh: |x| >= 15 -> ±1 (ca ref-ul). 15.0 = 0x41700000.
+    // Saturare tanh: |x| >= 15 -> ±1 (ca ref-ul). NaN NU se saturează
+    // (exponent max ar da fals „>=15"); lăsăm t_div, care propagă NaN canonic.
     localparam [31:0] F15 = 32'h41700000;
-    wire x_abs_ge15 = (x[30:0] >= F15[30:0]);   // compară magnitudinea
+    wire x_is_nan = (x[30:23] == 8'hFF) && (x[22:0] != 0);
+    wire x_abs_ge15 = !x_is_nan && (x[30:0] >= F15[30:0]);
     wire [31:0] tanh_y = x_abs_ge15 ? (x[31] ? one_neg : ONE) : t_div;
 
     // --- Reciprocal: 1/x ---
@@ -93,7 +96,8 @@ module o2v_fp_activation #(
     o2v_fp_add #(.EXP(8), .MAN(23)) g_a1 (.a(g_e2), .b(one_neg), .y(g_tnum));
     o2v_fp_add #(.EXP(8), .MAN(23)) g_a2 (.a(g_e2), .b(ONE), .y(g_tden));
     o2v_fp_div #(.EXP(8), .MAN(23)) g_d0 (.a(g_tnum), .b(g_tden), .y(g_tdiv));
-    wire g_in_ge15 = (g_inner[30:0] >= F15[30:0]);
+    wire g_in_nan = (g_inner[30:23] == 8'hFF) && (g_inner[22:0] != 0);
+    wire g_in_ge15 = !g_in_nan && (g_inner[30:0] >= F15[30:0]);
     wire [31:0] g_tanh = g_in_ge15 ? (g_inner[31] ? one_neg : ONE) : g_tdiv;
     wire [31:0] g_1pt;
     o2v_fp_add #(.EXP(8), .MAN(23)) g_a3 (.a(ONE), .b(g_tanh), .y(g_1pt));
@@ -110,9 +114,15 @@ module o2v_fp_activation #(
     o2v_sincos #(.EXP(8),.MAN(23),.IS_COS(0)) u_sin (.x(x), .y(sin_y));
     o2v_sincos #(.EXP(8),.MAN(23),.IS_COS(1)) u_cos (.x(x), .y(cos_y));
 
+    // Toate activările întorc NaN canonic pentru intrare NaN (consistent cu
+    // ref-urile). Gardă unică la ieșire (unele căi — sigmoid/gelu — nu propagă
+    // NaN canonic prin div/sat). Pentru ±inf, fiecare nucleu tratează separat.
+    wire in_is_nan = (x[30:23] == 8'hFF) && (x[22:0] != 0);
+
     reg [W-1:0] result;
     always @(*) begin
-        case (OP)
+        if (in_is_nan) result = 32'h7FC00000;
+        else case (OP)
             0: result = exp_x;    // Exp
             1: result = sig_y;    // Sigmoid
             2: result = tanh_y;   // Tanh

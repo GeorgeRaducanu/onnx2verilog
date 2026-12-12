@@ -151,13 +151,16 @@ toleranță față de ORT:
   π/2), `o2v_fp_pow.v` (= exp(b·log a)), toate compunând nucleele IEEE
   o2v_fp_add/mul/div + conversiile. Activările unare trec prin `o2v_fp_activation`
   (OP 0..9).
-- **Lecții (fix bit-exact), ambele erori de același tip:** (1) constantă greșită
-  în RTL (C6 exp = 0.001 în loc de 1/720); (2) **asociere diferită** a operațiilor
-  f32 între ref și RTL (sqrt Newton: ref făcea `half·y·y` = `(half·y)·y`, RTL
-  `half·(y·y)` — rezultate f32 diferite). Regula de aur pentru transcendente:
-  ref-ul trebuie să facă EXACT aceleași operații primitive, în aceeași ordine ȘI
-  asociere, cu constante identice (biți f32 ≡ hex RTL). Verifică fiecare cu un
-  script.
+- **Lecții (fix bit-exact), erori de același tip, prinse la review:** (1) constantă
+  greșită în RTL (C6 exp = 0.001 în loc de 1/720); (2) **asociere diferită** a
+  operațiilor f32 între ref și RTL (sqrt Newton: `(half·y)·y` vs `half·(y·y)`;
+  sin/cos poly folosit „folded" în ref vs pas-cu-pas în RTL → rescris pas-cu-pas);
+  (3) **reducere de interval diferită** (sin/cos: ref făcea `(x/HALF_PI).round()`
+  = round-away, RTL `RNE(x·(2/π))` → quadrant diferit la jumătăți exacte; ref
+  aliniat la RTL); (4) **cazuri speciale** (tanh/gelu saturau NaN la ±1 — gardă
+  NaN adăugată; erf(-0.0) flip de semn — corectat). Regula de aur: ref-ul face
+  EXACT aceleași operații, ordine, asociere, rotunjire și cazuri speciale ca RTL;
+  constante identice (biți f32 ≡ hex). Verifică fiecare cu un script + fuzz.
 - Fixturi în poartă (Verilator, fiindcă lanțul `exp` e un netlist combinațional
   mare, lent în iverilog): `m7_activations_f32` (Exp/Sigmoid/Tanh), `m7_gelu`
   (Gelu + Reciprocal), `m7_transcendental` (Log/Sqrt/Erf/Sin/Cos), `m7_pow`.
