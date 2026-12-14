@@ -47,73 +47,70 @@ module o2v_fp_binary #(
     assign in1_addr = addr_b[AW_IN1-1:0];
     assign out_addr = k[AW_OUT-1:0];
 
-    // b cu semn inversat pentru Sub.
-    wire [W-1:0] b_neg = {~in1_rdata[W-1], in1_rdata[W-2:0]};
-    wire [W-1:0] add_b = (OP == 1) ? b_neg : in1_rdata;
+    // Doar nucleul selectat de OP este elaborat; celelalte nu ajung în netlist.
+    wire [W-1:0] op_y;
+    generate
+        if (OP == 0 || OP == 1) begin : g_add
+            // Add / Sub: Sub inversează semnul lui b.
+            wire [W-1:0] b_neg = {~in1_rdata[W-1], in1_rdata[W-2:0]};
+            wire [W-1:0] add_b = (OP == 1) ? b_neg : in1_rdata;
+            o2v_fp_add #(.EXP(EXP), .MAN(MAN)) u_add
+                (.a(in0_rdata), .b(add_b), .y(op_y));
+        end else if (OP == 2) begin : g_mul
+            o2v_fp_mul #(.EXP(EXP), .MAN(MAN)) u_mul
+                (.a(in0_rdata), .b(in1_rdata), .y(op_y));
+        end else if (OP == 3 || OP == 4) begin : g_cmp
+            // Decodare pentru Max/Min.
+            localparam EMAX = (1 << EXP) - 1;
+            wire        sa = in0_rdata[W-1];
+            wire        sb = in1_rdata[W-1];
+            wire [EXP-1:0] ea = in0_rdata[W-2:MAN];
+            wire [EXP-1:0] eb = in1_rdata[W-2:MAN];
+            wire [MAN-1:0] fa = in0_rdata[MAN-1:0];
+            wire [MAN-1:0] fb = in1_rdata[MAN-1:0];
+            wire a_nan = (ea == EMAX) && (fa != 0);
+            wire b_nan = (eb == EMAX) && (fb != 0);
 
-    wire [W-1:0] sum_y;
-    wire [W-1:0] mul_y;
-    wire [W-1:0] div_y;
-    o2v_fp_add #(.EXP(EXP), .MAN(MAN)) u_add (.a(in0_rdata), .b(add_b), .y(sum_y));
-    o2v_fp_mul #(.EXP(EXP), .MAN(MAN)) u_mul (.a(in0_rdata), .b(in1_rdata), .y(mul_y));
-    o2v_fp_div #(.EXP(EXP), .MAN(MAN)) u_div (.a(in0_rdata), .b(in1_rdata), .y(div_y));
+            wire a_is_zero = (ea == 0) && (fa == 0);
+            wire b_is_zero = (eb == 0) && (fb == 0);
 
-    // Decodare pentru Max/Min.
-    localparam EMAX = (1 << EXP) - 1;
-    wire        sa = in0_rdata[W-1];
-    wire        sb = in1_rdata[W-1];
-    wire [EXP-1:0] ea = in0_rdata[W-2:MAN];
-    wire [EXP-1:0] eb = in1_rdata[W-2:MAN];
-    wire [MAN-1:0] fa = in0_rdata[MAN-1:0];
-    wire [MAN-1:0] fb = in1_rdata[MAN-1:0];
-    wire a_nan = (ea == EMAX) && (fa != 0);
-    wire b_nan = (eb == EMAX) && (fb != 0);
+            // Comparație a < b pe float (fără NaN). Pentru magnitudine folosim biții
+            // (valabil IEEE): dacă semne diferite, negativul e mai mic (dar ±0 egale);
+            // dacă ambele pozitive, ordinea pe biți coincide cu ordinea numerică;
+            // dacă ambele negative, ordinea pe biți e inversă.
+            wire [W-2:0] mag_a = in0_rdata[W-2:0];
+            wire [W-2:0] mag_b = in1_rdata[W-2:0];
+            reg a_lt_b;
+            always @(*) begin
+                if (a_is_zero && b_is_zero) begin
+                    // ±0: maxNum(-0,+0)=+0, minNum(-0,+0)=-0 (ca Rust f32::max/min).
+                    // Tratăm -0 ca fiind „mai mic" decât +0, independent de ordine.
+                    a_lt_b = (sa && !sb);
+                end else if (sa != sb) begin
+                    a_lt_b = sa; // a negativ => a mai mic
+                end else if (!sa) begin
+                    a_lt_b = (mag_a < mag_b); // ambele pozitive
+                end else begin
+                    a_lt_b = (mag_a > mag_b); // ambele negative
+                end
+            end
 
-    wire a_is_zero = (ea == 0) && (fa == 0);
-    wire b_is_zero = (eb == 0) && (fb == 0);
-
-    // Comparație a < b pe float (fără NaN). Pentru magnitudine folosim biții
-    // (valabil IEEE): dacă semne diferite, negativul e mai mic (dar ±0 egale);
-    // dacă ambele pozitive, ordinea pe biți coincide cu ordinea numerică;
-    // dacă ambele negative, ordinea pe biți e inversă.
-    wire [W-2:0] mag_a = in0_rdata[W-2:0];
-    wire [W-2:0] mag_b = in1_rdata[W-2:0];
-    reg a_lt_b;
-    always @(*) begin
-        if (a_is_zero && b_is_zero) begin
-            // ±0: maxNum(-0,+0)=+0, minNum(-0,+0)=-0 (ca Rust f32::max/min).
-            // Tratăm -0 ca fiind „mai mic" decât +0, independent de ordine.
-            a_lt_b = (sa && !sb);
-        end else if (sa != sb) begin
-            a_lt_b = sa; // a negativ => a mai mic
-        end else if (!sa) begin
-            a_lt_b = (mag_a < mag_b); // ambele pozitive
-        end else begin
-            a_lt_b = (mag_a > mag_b); // ambele negative
+            wire [W-1:0] nan_canon = {1'b0, {EXP{1'b1}}, 1'b1, {(MAN-1){1'b0}}};
+            reg [W-1:0] cmp_y;
+            always @(*) begin
+                if (a_nan || b_nan) cmp_y = nan_canon;
+                else if (OP == 3) cmp_y = a_lt_b ? in1_rdata : in0_rdata; // Max
+                else              cmp_y = a_lt_b ? in0_rdata : in1_rdata; // Min
+            end
+            assign op_y = cmp_y;
+        end else if (OP == 5) begin : g_div
+            o2v_fp_div #(.EXP(EXP), .MAN(MAN)) u_div
+                (.a(in0_rdata), .b(in1_rdata), .y(op_y));
+        end else begin : g_default
+            assign op_y = {W{1'b0}};
         end
-    end
-
-    wire [W-1:0] nan_canon = {1'b0, {EXP{1'b1}}, 1'b1, {(MAN-1){1'b0}}};
-    reg [W-1:0] cmp_y;
-    always @(*) begin
-        if (a_nan || b_nan) cmp_y = nan_canon;
-        else if (OP == 3) cmp_y = a_lt_b ? in1_rdata : in0_rdata; // Max
-        else              cmp_y = a_lt_b ? in0_rdata : in1_rdata; // Min
-    end
-
-    reg [W-1:0] result;
-    always @(*) begin
-        case (OP)
-            0: result = sum_y;   // Add
-            1: result = sum_y;   // Sub (b deja negat)
-            2: result = mul_y;   // Mul
-            3: result = cmp_y;   // Max
-            4: result = cmp_y;   // Min
-            5: result = div_y;   // Div
-            default: result = {W{1'b0}};
-        endcase
-    end
-    assign out_wdata = result;
+    endgenerate
+    assign out_wdata = op_y;
     assign out_we = (state == S_WR);
 
     wire last = (k == NUMEL-1);

@@ -67,7 +67,10 @@ case "$SIM" in
       exit 2
     fi
     rm -rf obj_dir
+    # Build C++ în paralel (0 = toate nucleele). O2V_VERILATOR_JOBS=1 pentru CI
+    # cu resurse limitate.
     verilator --binary --timing --top-module tb_top -o vsim \
+      -j "${O2V_VERILATOR_JOBS:-0}" \
       -Wno-TIMESCALEMOD -Wno-WIDTH -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
       -Wno-CASEINCOMPLETE -Wno-UNOPTFLAT -Wno-MULTIDRIVEN -Wno-BLKANDNBLK \
       -Wno-LATCH \
